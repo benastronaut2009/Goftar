@@ -1,0 +1,7 @@
+target/
+models/*.bin
+models/*.gguf
+*.wav
+.DS_Store
+Thumbs.db
+.cargo/config.toml

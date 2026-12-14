@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <link rel="stylesheet" href="css/tokens.css" />
+  <style>
+    html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; font-family: var(--font-fa); }
+    .pill {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      height: 46px; margin: 8px; padding: 0 16px;
+      background: rgba(20, 24, 31, 0.94); color: var(--text-main);
+      border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 999px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+      font-size: 13px;
+    }
+    .left { display: flex; align-items: center; gap: 9px; }
+    .dot {
+      width: 10px; height: 10px; border-radius: 50%;
+      background: var(--danger); flex-shrink: 0;
+    }
+    .dot.listening { animation: pulse 1.2s infinite ease-in-out; background: var(--danger); }
+    .dot.processing { background: var(--accent); animation: pulse 0.7s infinite ease-in-out; }
+    .dot.error { background: #f59e0b; animation: none; }
+    .hint {
+      font-size: 11px; color: var(--text-muted);
+      background: rgba(255, 255, 255, 0.07);
+      padding: 2px 8px; border-radius: 999px; white-space: nowrap;
+    }
+    @keyframes pulse {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.35); opacity: 0.6; }
+    }
+  </style>
+</head>
+<body>
+  <div class="pill">
+    <div class="left">
+      <span id="dot" class="dot listening"></span>
+      <span id="status-text">در حال شنیدن...</span>
+    </div>
+    <span id="esc-hint" class="hint">Esc لغو</span>
+  </div>
+  <script type="module">
+    import { GoftarAPI } from "./js/api.js";
+    const statusText = document.getElementById("status-text");
+    const dot = document.getElementById("dot");
+    const escHint = document.getElementById("esc-hint");
+
+    GoftarAPI.onDictationState((state) => {
+      dot.className = "dot";
+      if (state === "listening") {
+        dot.classList.add("listening");
+        statusText.textContent = "در حال شنیدن...";
+        escHint.style.display = "inline-block";
+      } else if (state === "processing") {
+        dot.classList.add("processing");
+        statusText.textContent = "در حال تبدیل...";
+        escHint.style.display = "none";
+      } else if (state && typeof state === "object" && state.error) {
+        dot.classList.add("error");
+        statusText.textContent = state.error.slice(0, 38);
+        escHint.style.display = "none";
+      }
+    });
+  </script>
+</body>
+</html>

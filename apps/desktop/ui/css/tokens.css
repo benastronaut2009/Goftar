@@ -1,0 +1,26 @@
+:root {
+  --bg-app: #0f1115;
+  --bg-card: #181c23;
+  --text-main: #f3f4f6;
+  --text-muted: #9ca3af;
+  --accent: #3b82f6;
+  --danger: #ef4444;
+  --radius: 12px;
+  --font-fa: "Vazirmatn", "Segoe UI", Tahoma, sans-serif;
+}
+
+*, *::before, *::after {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+body {
+  cursor: default;
+}
+
+input, textarea, [contenteditable="true"], .selectable {
+  -webkit-user-select: text;
+  user-select: text;
+  cursor: text;
+}
