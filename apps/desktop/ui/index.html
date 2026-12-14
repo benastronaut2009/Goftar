@@ -1,0 +1,379 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <title>گفتار | Goftar</title>
+  <link rel="stylesheet" href="css/tokens.css" />
+  <style>
+    body { margin: 0; padding: 20px; background: var(--bg-app); color: var(--text-main); font-family: var(--font-fa); }
+    .card { background: var(--bg-card); padding: 16px; border-radius: var(--radius); margin-bottom: 14px; }
+    .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
+    button { background: var(--accent); color: white; border: none; padding: 8px 14px; border-radius: 8px; cursor: pointer; font-family: inherit; }
+    button.danger { background: var(--danger); }
+    button.ghost { background: #262c38; }
+    button.recording-key { background: #d97706; }
+    textarea, input[type="text"], select {
+      padding: 8px 10px; border-radius: 8px; border: 1px solid #2d3340;
+      background: #0f1115; color: #fff; font-family: inherit; box-sizing: border-box;
+    }
+    textarea { width: 100%; margin: 8px 0; }
+    .muted { color: var(--text-muted); font-size: 13px; }
+    .badge {
+      display: inline-block; background: #1e293b; color: #93c5fd;
+      padding: 6px 12px; border-radius: 8px; font-size: 13px; direction: ltr;
+      border: 1px solid #334155;
+    }
+    .term-item {
+      display: flex; justify-content: space-between; align-items: center;
+      background: #12151c; padding: 6px 10px; border-radius: 8px; margin-top: 6px;
+    }
+    .ltr { direction: ltr; display: inline-block; }
+  </style>
+</head>
+<body>
+  <h2>گفتار (Goftar) — تنظیمات و تست زنده</h2>
+
+  <div class="card">
+    <p id="model-status" class="muted">در حال بررسی وضعیت مدل...</p>
+    <div class="row">
+      <button id="btn-mic">شروع ضبط داخل برنامه</button>
+      <button id="btn-cancel-mic" class="ghost" style="display:none;">لغو (Esc)</button>
+      <span id="hotkey-hint" class="muted"></span>
+    </div>
+    <textarea id="asr-output" rows="3" placeholder="آخرین متن تبدیل‌شده اینجا نمایش داده می‌شود..." readonly></textarea>
+    <p id="asr-meta" class="muted"></p>
+  </div>
+
+  <div class="card">
+    <h3>تنظیمات</h3>
+    <div class="row">
+      <label>مدل صوتی:</label>
+      <select id="sel-model"></select>
+      <button id="btn-refresh-models" class="ghost">بروزرسانی لیست</button>
+      <button id="btn-open-models" class="ghost">باز کردن پوشه models</button>
+    </div>
+    <div class="row">
+      <label>میکروفون:</label>
+      <select id="sel-mic"></select>
+    </div>
+    <div class="row">
+      <label>کلید میانبر سراسری:</label>
+      <span id="hotkey-badge" class="badge">Ctrl+Alt+Space</span>
+      <button id="btn-record-hotkey" class="ghost">تغییر کلید میانبر</button>
+      <button id="btn-reset-hotkey" class="ghost">پیش‌فرض</button>
+    </div>
+    <div class="row">
+      <label><input type="checkbox" id="chk-gpu" /> شتاب‌دهنده GPU</label>
+      <label>کارت گرافیک (GPU Device):</label>
+      <select id="sel-gpu-device">
+        <option value="0">0 — گرافیک اول (پیش‌فرض)</option>
+        <option value="1">1 — گرافیک دوم (مثلاً NVIDIA RTX در لپ‌تاپ)</option>
+        <option value="2">2 — گرافیک سوم</option>
+      </select>
+    </div>
+    <div class="row">
+      <label><input type="checkbox" id="chk-tech" /> تبدیل اصطلاحات فنی به انگلیسی</label>
+      <label><input type="checkbox" id="chk-nums" /> تبدیل عددهای گفتاری به رقم</label>
+      <label><input type="checkbox" id="chk-zwnj" /> اصلاح خودکار نیم‌فاصله</label>
+      <label><input type="checkbox" id="chk-paste" /> تایپ خودکار (Auto-Paste)</label>
+    </div>
+    <p id="save-msg" class="muted"></p>
+  </div>
+
+  <div class="card">
+    <h3>دیکشنری شخصی (جایگزینی خودکار کلمات)</h3>
+    <div class="row">
+      <input id="custom-from" type="text" placeholder="عبارت گفتاری (مثلاً: ریحسار)" style="flex:1;" />
+      <input id="custom-to" type="text" placeholder="متن نهایی (مثلاً: restart)" style="flex:1;" />
+      <button id="btn-add-term">افزودن</button>
+    </div>
+    <div id="custom-list"></div>
+  </div>
+
+  <div class="card">
+    <p>تست دستی هسته فارسی:</p>
+    <input id="test-input" type="text" style="width:100%;" value="ده بیست سی و بیست و پنج بار داکر رو ریحسار کن" />
+    <p id="test-output" class="selectable muted"></p>
+  </div>
+
+  <script type="module">
+    import { GoftarAPI } from "./js/api.js";
+
+    let config = null;
+    let capturingHotkey = false;
+    let isRecording = false;
+
+    const modelStatus = document.getElementById("model-status");
+    const btnMic = document.getElementById("btn-mic");
+    const btnCancelMic = document.getElementById("btn-cancel-mic");
+    const asrOutput = document.getElementById("asr-output");
+    const asrMeta = document.getElementById("asr-meta");
+    const selModel = document.getElementById("sel-model");
+    const selMic = document.getElementById("sel-mic");
+    const hotkeyBadge = document.getElementById("hotkey-badge");
+    const btnRecordHotkey = document.getElementById("btn-record-hotkey");
+    const btnResetHotkey = document.getElementById("btn-reset-hotkey");
+    const chkGpu = document.getElementById("chk-gpu");
+    const selGpuDevice = document.getElementById("sel-gpu-device");
+    const chkTech = document.getElementById("chk-tech");
+    const chkNums = document.getElementById("chk-nums");
+    const chkZwnj = document.getElementById("chk-zwnj");
+    const chkPaste = document.getElementById("chk-paste");
+    const saveMsg = document.getElementById("save-msg");
+    const customList = document.getElementById("custom-list");
+    const testInput = document.getElementById("test-input");
+    const testOutput = document.getElementById("test-output");
+
+    const MODIFIER_CODES = new Set([
+      "ControlLeft", "ControlRight", "AltLeft", "AltRight",
+      "ShiftLeft", "ShiftRight", "MetaLeft", "MetaRight"
+    ]);
+    const FUNCTION_KEYS = new Set([
+      "F1","F2","F3","F4","F5","F6","F7","F8","F9","F10","F11","F12",
+      "Pause","ScrollLock","Insert"
+    ]);
+
+    function updateHotkeyUI() {
+      hotkeyBadge.textContent = config.hotkey;
+      document.getElementById("hotkey-hint").textContent = `میانبر فعال: ${config.hotkey} (لغو: Esc)`;
+    }
+
+    function resetMicUI() {
+      isRecording = false;
+      btnMic.disabled = false;
+      btnMic.textContent = "شروع ضبط داخل برنامه";
+      btnMic.classList.remove("danger");
+      btnCancelMic.style.display = "none";
+    }
+
+    async function stopCapturingHotkey(restore) {
+      if (!capturingHotkey) return;
+      capturingHotkey = false;
+      btnRecordHotkey.textContent = "تغییر کلید میانبر";
+      btnRecordHotkey.classList.remove("recording-key");
+      if (restore) {
+        await GoftarAPI.resumeHotkey().catch(() => {});
+      }
+    }
+
+    btnRecordHotkey.onclick = async () => {
+      if (capturingHotkey) {
+        await stopCapturingHotkey(true);
+        return;
+      }
+      await GoftarAPI.pauseHotkey();
+      capturingHotkey = true;
+      btnRecordHotkey.textContent = "کلیدها را فشار دهید... (Esc برای لغو)";
+      btnRecordHotkey.classList.add("recording-key");
+      saveMsg.textContent = "یک کلید ترکیبی مثل Ctrl+Alt+Space یا Shift+4 یا F9 بزنید...";
+    };
+
+    btnResetHotkey.onclick = async () => {
+      await stopCapturingHotkey(false);
+      config.hotkey = "Ctrl+Alt+Space";
+      await persistConfig();
+    };
+
+    window.addEventListener("keydown", async (e) => {
+      if (!capturingHotkey) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      if (e.code === "Escape" && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
+        saveMsg.textContent = "تغییر کلید میانبر لغو شد.";
+        await stopCapturingHotkey(true);
+        return;
+      }
+
+      if (MODIFIER_CODES.has(e.code)) return;
+
+      const mods = [];
+      if (e.ctrlKey) mods.push("Ctrl");
+      if (e.altKey) mods.push("Alt");
+      if (e.shiftKey) mods.push("Shift");
+      if (e.metaKey) mods.push("Super");
+
+      if (mods.length === 0 && !FUNCTION_KEYS.has(e.code)) {
+        saveMsg.textContent = "⚠️ همراه با Ctrl / Alt / Shift بزنید (یا از F1 تا F12 استفاده کنید).";
+        return;
+      }
+
+      const shortcutStr = [...mods, e.code].join("+");
+      await stopCapturingHotkey(false);
+
+      const prevHotkey = config.hotkey;
+      config.hotkey = shortcutStr;
+      const ok = await persistConfig();
+      if (!ok) {
+        config.hotkey = prevHotkey;
+        updateHotkeyUI();
+      }
+    }, true);
+
+    async function refreshModelStatus() {
+      try {
+        const path = await GoftarAPI.checkModelReady();
+        modelStatus.textContent = "مدل آماده است: " + path;
+      } catch (e) {
+        modelStatus.textContent = "⚠️ " + e;
+      }
+    }
+
+    async function updatePreview() {
+      testOutput.textContent = await GoftarAPI.previewPersian(testInput.value);
+    }
+
+    function renderCustomTerms() {
+      customList.innerHTML = "";
+      config.custom_terms.forEach((term, idx) => {
+        const div = document.createElement("div");
+        div.className = "term-item";
+        div.innerHTML = `<span>${term.from} ← <strong class="ltr">${term.to}</strong></span>`;
+        const del = document.createElement("button");
+        del.className = "ghost";
+        del.textContent = "حذف";
+        del.onclick = async () => {
+          config.custom_terms.splice(idx, 1);
+          await persistConfig();
+          renderCustomTerms();
+        };
+        div.appendChild(del);
+        customList.appendChild(div);
+      });
+    }
+
+    async function persistConfig() {
+      config.model_name = selModel.value;
+      config.input_device = selMic.value ? selMic.value : null;
+      config.use_gpu = chkGpu.checked;
+      config.gpu_device = parseInt(selGpuDevice.value, 10) || 0;
+      config.english_tech_terms = chkTech.checked;
+      config.convert_numbers = chkNums.checked;
+      config.normalize_half_space = chkZwnj.checked;
+      config.auto_paste = chkPaste.checked;
+      try {
+        config = await GoftarAPI.saveConfig(config);
+        updateHotkeyUI();
+        saveMsg.textContent = "تنظیمات ذخیره شد ✓";
+        await refreshModelStatus();
+        await updatePreview();
+        return true;
+      } catch (e) {
+        saveMsg.textContent = "⚠️ " + e;
+        return false;
+      }
+    }
+
+    function populateModelSelect(models) {
+      selModel.innerHTML = "";
+      (models.length ? models : [config.model_name]).forEach((m) => {
+        const opt = document.createElement("option");
+        opt.value = m;
+        opt.textContent = m;
+        selModel.appendChild(opt);
+      });
+    }
+
+    async function init() {
+      const [models, mics, cfg] = await Promise.all([
+        GoftarAPI.listModels(),
+        GoftarAPI.listMicrophones(),
+        GoftarAPI.getConfig(),
+      ]);
+      config = cfg;
+
+      populateModelSelect(models);
+      selModel.value = config.model_name;
+
+      selMic.innerHTML = '<option value="">پیش‌فرض سیستم</option>';
+      mics.forEach((m) => {
+        const opt = document.createElement("option");
+        opt.value = m;
+        opt.textContent = m;
+        selMic.appendChild(opt);
+      });
+      selMic.value = config.input_device || "";
+
+      chkGpu.checked = config.use_gpu;
+      selGpuDevice.value = String(config.gpu_device ?? 0);
+      chkTech.checked = config.english_tech_terms;
+      chkNums.checked = config.convert_numbers;
+      chkZwnj.checked = config.normalize_half_space;
+      chkPaste.checked = config.auto_paste;
+      updateHotkeyUI();
+
+      renderCustomTerms();
+      await refreshModelStatus();
+      await updatePreview();
+    }
+
+    [selModel, selMic, chkGpu, selGpuDevice, chkTech, chkNums, chkZwnj, chkPaste].forEach((el) =>
+      el.addEventListener("change", persistConfig)
+    );
+
+    document.getElementById("btn-open-models").onclick = () => GoftarAPI.openModelsFolder();
+    document.getElementById("btn-refresh-models").onclick = async () => {
+      const models = await GoftarAPI.listModels();
+      const prev = selModel.value;
+      populateModelSelect(models);
+      if (models.includes(prev)) selModel.value = prev;
+      else if (models.length) { selModel.value = models[0]; await persistConfig(); }
+    };
+
+    document.getElementById("btn-add-term").onclick = async () => {
+      const fromEl = document.getElementById("custom-from");
+      const toEl = document.getElementById("custom-to");
+      const from = fromEl.value.trim();
+      const to = toEl.value.trim();
+      if (!from || !to) return;
+      config.custom_terms.push({ from, to });
+      fromEl.value = "";
+      toEl.value = "";
+      await persistConfig();
+      renderCustomTerms();
+    };
+
+    testInput.addEventListener("input", updatePreview);
+
+    GoftarAPI.onLastTranscription((res) => {
+      asrOutput.value = res.processed_text;
+      asrMeta.textContent = `زمان پردازش: ${res.duration_ms} میلی‌ثانیه | خروجی خام: ${res.raw_text}`;
+    });
+
+    GoftarAPI.onDictationCancelled(() => {
+      resetMicUI();
+      asrMeta.textContent = "ضبط لغو شد.";
+    });
+
+    btnCancelMic.onclick = () => GoftarAPI.cancelRecording();
+
+    btnMic.onclick = async () => {
+      if (!isRecording) {
+        try {
+          await GoftarAPI.startRecording();
+          isRecording = true;
+          btnMic.textContent = "توقف و تبدیل به متن";
+          btnMic.classList.add("danger");
+          btnCancelMic.style.display = "inline-block";
+          asrMeta.textContent = "در حال ضبط صدا... (Esc برای لغو)";
+        } catch (e) {
+          asrMeta.textContent = "خطا: " + e;
+        }
+      } else {
+        btnMic.disabled = true;
+        btnMic.textContent = "در حال پردازش...";
+        btnCancelMic.style.display = "none";
+        try {
+          await GoftarAPI.stopAndTranscribe();
+        } catch (e) {
+          asrMeta.textContent = "خطا: " + e;
+        } finally {
+          resetMicUI();
+        }
+      }
+    };
+
+    init();
+  </script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+[package]
+name = "goftar-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = []
+vulkan = ["whisper-rs/vulkan"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+whisper-rs = "0.16"
+cpal = "0.17"
