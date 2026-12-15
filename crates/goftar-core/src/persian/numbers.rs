@@ -90,11 +90,24 @@ pub fn to_persian_digits(s: &str) -> String {
         .collect()
 }
 
+const NUMBER_PREFIXES: &[&str] = &[
+    "عدد", "شماره", "نمره", "ساعت", "صفحه", "بخش", "فصل", "طبقه", "درجه", "نسخه", "پلاک", "مدل",
+];
+
 pub fn convert_spoken_numbers(tokens: &[String]) -> Vec<String> {
     let mut out = Vec::with_capacity(tokens.len());
     let mut i = 0;
 
     while i < tokens.len() {
+        // حالت ۰: اگر قبل از یک رقم تکی کلماتی مثل «عدد»، «ساعت»، «شماره» باشد (عدد یک -> عدد ۱)
+        if i > 0 && NUMBER_PREFIXES.contains(&tokens[i - 1].as_str()) {
+            if let Some(d) = single_digit_val(&tokens[i]) {
+                out.push(to_persian_digits(&d.to_string()));
+                i += 1;
+                continue;
+            }
+        }
+
         // حالت ۱: دنباله حداقل ۲ رقم حروفی پشت‌سرهم (مثل: یک دو سه -> ۱ ۲ ۳)
         if single_digit_val(&tokens[i]).is_some() {
             let mut j = i;

@@ -1,4 +1,5 @@
 use crate::audio::{build_mono_stream, open_input_device, prepare_for_whisper};
+use crate::persian::auto_punct::{LONG_PAUSE_MARK, SHORT_PAUSE_MARK};
 use crate::stt::{Transcriber, WhisperTranscriber};
 use cpal::traits::StreamTrait;
 use std::sync::{
@@ -11,6 +12,46 @@ pub struct StreamingSession {
     stop_flag: Arc<AtomicBool>,
     cancel_flag: Arc<AtomicBool>,
     handle: Option<JoinHandle<Result<(String, u128), String>>>,
+}
+
+fn has_speech_energy(pcm_16khz: &[f32]) -> bool {
+    if pcm_16khz.len() < 6_400 {
+        return false;
+    }
+    let energy: f32 = pcm_16khz.iter().map(|s| s * s).sum();
+    let rms = (energy / pcm_16khz.len() as f32).sqrt();
+    let peak = pcm_16khz.iter().fold(0.0_f32, |m, &x| m.max(x.abs()));
+    rms > 0.011 && peak > 0.035
+}
+
+fn measure_silence_ms_around(buf: &[f32], pos: usize, sample_rate: u32) -> u32 {
+    let win = ((sample_rate as usize) / 50).max(160); // 20ms
+    let thresh = 0.016_f32;
+    let mut silent_frames = 0usize;
+
+    let mut p = pos;
+    while p >= win && silent_frames < 60 {
+        let energy: f32 = buf[p - win..p].iter().map(|s| s * s).sum();
+        if (energy / win as f32).sqrt() < thresh {
+            silent_frames += 1;
+            p -= win;
+        } else {
+            break;
+        }
+    }
+
+    let mut q = pos;
+    while q + win <= buf.len() && silent_frames < 60 {
+        let energy: f32 = buf[q..q + win].iter().map(|s| s * s).sum();
+        if (energy / win as f32).sqrt() < thresh {
+            silent_frames += 1;
+            q += win;
+        } else {
+            break;
+        }
+    }
+
+    (silent_frames * 20) as u32
 }
 
 impl StreamingSession {
@@ -57,18 +98,18 @@ impl StreamingSession {
 
                 let min_split = (sample_rate as usize) * 6;
                 let max_chunk = (sample_rate as usize) * 12;
-                let win = ((sample_rate as usize) / 6).max(1600); // ~166ms real pause
+                let win = ((sample_rate as usize) / 6).max(1600);
                 let mut cursor: usize = 0;
-                let mut parts: Vec<String> = Vec::new();
+                let mut combined = String::new();
+                let mut pending_sep: Option<char> = None;
 
-                // پردازش تکه‌های تمام‌شده در پس‌زمینه همزمان با صحبت کاربر
                 while !t_stop.load(Ordering::Relaxed) {
                     thread::sleep(std::time::Duration::from_millis(180));
                     if t_stop.load(Ordering::Relaxed) {
                         break;
                     }
 
-                    let chunk_raw_opt = {
+                    let chunk_opt = {
                         let buf = samples.lock().map_err(|_| "قفل بافر صوتی خراب شد".to_string())?;
                         let avail = buf.len().saturating_sub(cursor);
                         if avail >= min_split {
@@ -88,11 +129,18 @@ impl StreamingSession {
                                 pos += win / 2;
                             }
 
-                            // فقط وقتی مکث واقعی پیدا شد یا به سقف ۱۲ ثانیه رسید برش بزن
                             if lowest_rms < 0.016 || avail >= max_chunk {
+                                let silence_ms = measure_silence_ms_around(&buf, best_pos, sample_rate);
+                                let sep = if silence_ms >= 700 {
+                                    LONG_PAUSE_MARK
+                                } else if silence_ms >= 160 {
+                                    SHORT_PAUSE_MARK
+                                } else {
+                                    ' '
+                                };
                                 let slice = buf[cursor..best_pos].to_vec();
                                 cursor = best_pos;
-                                Some(slice)
+                                Some((slice, sep))
                             } else {
                                 None
                             }
@@ -101,11 +149,17 @@ impl StreamingSession {
                         }
                     };
 
-                    if let Some(chunk_raw) = chunk_raw_opt {
+                    if let Some((chunk_raw, sep_after)) = chunk_opt {
                         let pcm = prepare_for_whisper(&chunk_raw, sample_rate);
-                        let text = engine.transcribe_chunk(&pcm, prompt_hint.as_deref())?;
-                        if !text.is_empty() {
-                            parts.push(text);
+                        if has_speech_energy(&pcm) {
+                            let text = engine.transcribe_chunk(&pcm, prompt_hint.as_deref())?;
+                            if !text.is_empty() {
+                                if !combined.is_empty() {
+                                    combined.push(pending_sep.unwrap_or(' '));
+                                }
+                                combined.push_str(&text);
+                                pending_sep = Some(sep_after);
+                            }
                         }
                     }
                 }
@@ -116,7 +170,6 @@ impl StreamingSession {
                     return Ok((String::new(), 0));
                 }
 
-                // زمان‌سنج از لحظه توقف ضبط توسط کاربر (درک سرعت واقعی برای کاربر)
                 let tail_start = std::time::Instant::now();
                 let tail_raw = {
                     let buf = samples.lock().map_err(|_| "قفل بافر صوتی خراب شد".to_string())?;
@@ -125,14 +178,19 @@ impl StreamingSession {
 
                 if !tail_raw.is_empty() {
                     let pcm = prepare_for_whisper(&tail_raw, sample_rate);
-                    let tail_text = engine.transcribe(&pcm, prompt_hint.as_deref())?;
-                    if !tail_text.is_empty() {
-                        parts.push(tail_text);
+                    if has_speech_energy(&pcm) {
+                        let tail_text = engine.transcribe(&pcm, prompt_hint.as_deref())?;
+                        if !tail_text.is_empty() {
+                            if !combined.is_empty() {
+                                combined.push(pending_sep.unwrap_or(' '));
+                            }
+                            combined.push_str(&tail_text);
+                        }
                     }
                 }
 
                 let tail_ms = tail_start.elapsed().as_millis();
-                Ok((parts.join(" "), tail_ms))
+                Ok((combined, tail_ms))
             })
             .map_err(|e| format!("خطا در ساخت ترد استریم: {e}"))?;
 
