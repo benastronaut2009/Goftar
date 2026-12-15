@@ -1,4 +1,4 @@
-use crate::persian::auto_punct::SHORT_PAUSE_MARK;
+use crate::persian::auto_punct::{LONG_PAUSE_MARK, SHORT_PAUSE_MARK};
 use std::path::Path;
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
@@ -36,16 +36,15 @@ impl WhisperTranscriber {
         Ok(Self { ctx })
     }
 
-    pub fn transcribe_chunk(
+    fn run_single_whisper(
         &self,
         chunk: &[f32],
         prompt_hint: Option<&str>,
     ) -> Result<String, String> {
-        if chunk.len() < 4_800 {
+        if chunk.len() < 1600 {
             return Ok(String::new());
         }
 
-        // مدل‌های ترانه بدون Timestamp آموزش دیده‌اند؛ حتماً باید true باشد
         let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
         params.set_language(Some("fa"));
         params.set_translate(false);
@@ -77,14 +76,95 @@ impl WhisperTranscriber {
 
         let mut result = String::new();
         for segment in state.as_iter() {
-            if segment.no_speech_probability() > 0.78 {
-                continue;
-            }
-            if let Ok(t) = segment.to_str_lossy() {
-                result.push_str(&t);
-            }
+            result.push_str(&segment.to_string());
         }
         Ok(result.trim().to_string())
+    }
+
+    pub fn transcribe_chunk(
+        &self,
+        chunk: &[f32],
+        prompt_hint: Option<&str>,
+    ) -> Result<String, String> {
+        let sub_chunks = split_pcm_by_real_pauses(chunk);
+        let mut out = String::new();
+        let mut pending_sep = ' ';
+
+        for (sub, sep_after) in sub_chunks {
+            let text = self.run_single_whisper(sub, prompt_hint)?;
+            if !text.is_empty() {
+                if !out.is_empty() {
+                    out.push(pending_sep);
+                }
+                out.push_str(&text);
+                pending_sep = sep_after;
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// تشخیص مکث‌های واقعی داخل موج صدا (۱۸۰ms ویرگول، ۶۵۰ms نقطه) بدون نیاز به تایم‌استمپ Whisper
+fn split_pcm_by_real_pauses(samples: &[f32]) -> Vec<(&[f32], char)> {
+    const WIN: usize = 320; // 20ms at 16kHz
+    const SILENCE_RMS: f32 = 0.012;
+    const MIN_SPEECH_FRAMES: usize = 35; // حداقل 0.7s صحبت قبل از برش
+    const MIN_SHORT_PAUSE_FRAMES: usize = 9; // 180ms -> ویرگول
+    const LONG_PAUSE_FRAMES: usize = 33; // 660ms -> نقطه
+
+    if samples.len() < WIN * (MIN_SPEECH_FRAMES * 2 + MIN_SHORT_PAUSE_FRAMES) {
+        return vec![(samples, ' ')];
+    }
+
+    let total_frames = samples.len() / WIN;
+    let is_silent: Vec<bool> = (0..total_frames)
+        .map(|f| {
+            let slice = &samples[f * WIN..(f + 1) * WIN];
+            let energy: f32 = slice.iter().map(|s| s * s).sum();
+            (energy / WIN as f32).sqrt() < SILENCE_RMS
+        })
+        .collect();
+
+    let mut result = Vec::new();
+    let mut start_frame = 0usize;
+    let mut f = 0usize;
+
+    while f < total_frames {
+        if is_silent[f] {
+            let gap_start = f;
+            while f < total_frames && is_silent[f] {
+                f += 1;
+            }
+            let gap_len = f - gap_start;
+            let speech_before = gap_start.saturating_sub(start_frame);
+            let speech_after = total_frames.saturating_sub(f);
+
+            if gap_len >= MIN_SHORT_PAUSE_FRAMES
+                && speech_before >= MIN_SPEECH_FRAMES
+                && speech_after >= MIN_SPEECH_FRAMES
+            {
+                let cut_frame = gap_start + gap_len / 2;
+                let sep = if gap_len >= LONG_PAUSE_FRAMES {
+                    LONG_PAUSE_MARK
+                } else {
+                    SHORT_PAUSE_MARK
+                };
+                result.push((&samples[start_frame * WIN..cut_frame * WIN], sep));
+                start_frame = cut_frame;
+            }
+        } else {
+            f += 1;
+        }
+    }
+
+    if start_frame * WIN < samples.len() {
+        result.push((&samples[start_frame * WIN..], ' '));
+    }
+
+    if result.is_empty() {
+        vec![(samples, ' ')]
+    } else {
+        result
     }
 }
 
@@ -92,7 +172,7 @@ fn split_on_pauses(samples: &[f32]) -> Vec<&[f32]> {
     const SR: usize = 16_000;
     const MAX_CHUNK: usize = 12 * SR;
     const MIN_SPLIT: usize = 5 * SR;
-    const WIN: usize = 1600;
+    const WIN: usize = 320;
 
     if samples.len() <= MAX_CHUNK {
         return vec![samples];
@@ -119,7 +199,7 @@ fn split_on_pauses(samples: &[f32]) -> Vec<&[f32]> {
                 lowest_energy = energy;
                 best_pos = pos + WIN / 2;
             }
-            pos += WIN / 2;
+            pos += WIN;
         }
 
         chunks.push(&samples[start..best_pos]);

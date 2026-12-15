@@ -50,6 +50,13 @@ const COMPOUND_ZWNJ_PAIRS: &[(&str, &str)] = &[
     ("همان", "طور"),
 ];
 
+const MI_NON_VERB_EXCEPTIONS: &[&str] = &[
+    "میوه", "میوه‌ها", "میز", "میزبان", "میدان", "میدانی", "میلاد", "میلادی",
+    "مینا", "میراث", "میزان", "میلیون", "میلیارد", "میلی", "میلی‌متر",
+    "میلی‌ثانیه", "میکروفون", "میکرو", "میهمان", "میهمانی", "میتینگ",
+    "میگو", "میله", "میکاپ", "میهن", "میعاد", "میثاق", "میکروب", "میلان", "میام", "میاد", "میاره", "میارم", "میاری", "میاریم", "میارید", "میارن", "میان",
+];
+
 const PLURAL_SUFFIXES: &[&str] = &["ها", "های", "هایی", "هایش", "هایم", "هایت", "ترین", "تر"];
 const CUSTOM_SUFFIXES: &[&str] = &["هایش", "هایم", "هایت", "هایی", "های", "ها", "اش", "ام", "ات", "ش", "م", "ت"];
 
@@ -127,6 +134,23 @@ fn apply_custom_terms(tokens: &[String], custom_terms: &[CustomTerm]) -> (Vec<St
     (out, locked)
 }
 
+fn split_joined_mi_prefix(word: &str) -> Option<String> {
+    if word.contains('\u{200C}') {
+        return None;
+    }
+    if let Some(rest) = word.strip_prefix("نمی") {
+        if rest.chars().count() >= 2 {
+            return Some(format!("نمی\u{200C}{rest}"));
+        }
+    }
+    if let Some(rest) = word.strip_prefix("می") {
+        if rest.chars().count() >= 2 && !MI_NON_VERB_EXCEPTIONS.contains(&word) {
+            return Some(format!("می\u{200C}{rest}"));
+        }
+    }
+    None
+}
+
 pub fn apply_half_spaces(tokens: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::with_capacity(tokens.len());
     let mut i = 0;
@@ -161,7 +185,11 @@ pub fn apply_half_spaces(tokens: &[String]) -> Vec<String> {
             }
         }
 
-        out.push(cur.clone());
+        if let Some(fixed) = split_joined_mi_prefix(cur) {
+            out.push(fixed);
+        } else {
+            out.push(cur.clone());
+        }
         i += 1;
     }
 
@@ -173,7 +201,11 @@ fn is_special_sep(s: &str) -> bool {
 }
 
 fn is_punct(s: &str) -> bool {
-    s.chars().all(|c| "،,.؟?!:؛()«»-".contains(c))
+    s.chars().all(|c| "،,.؟?!:؛()«»-+×÷=%٪".contains(c))
+}
+
+fn is_digit_str(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(|c| c.is_ascii_digit() || ('۰'..='۹').contains(&c))
 }
 
 fn tokenize_preserving_punct(input: &str) -> Vec<String> {
@@ -207,12 +239,24 @@ fn tokenize_preserving_punct(input: &str) -> Vec<String> {
 
 fn join_tokens(tokens: &[String]) -> String {
     let mut out = String::new();
-    for tok in tokens {
+    for (idx, tok) in tokens.iter().enumerate() {
+        let prev = idx.checked_sub(1).and_then(|p| tokens.get(p));
+        let next = tokens.get(idx + 1);
+
         if is_special_sep(tok) {
             out.push_str(tok);
-        } else if out.is_empty() || out.ends_with('\n') || out.ends_with('\u{E001}') || out.ends_with('\u{E002}') {
+        } else if out.is_empty()
+            || out.ends_with('\n')
+            || out.ends_with('\u{E001}')
+            || out.ends_with('\u{E002}')
+        {
             out.push_str(tok);
-        } else if "،,.؟?!:؛)»".contains(tok.as_str()) {
+        } else if tok == "." && prev.is_some_and(|p| is_digit_str(p)) && next.is_some_and(|n| is_digit_str(n)) {
+            // ممیز بین دو رقم بدون فاصله (۰.۱.۶)
+            out.push('.');
+        } else if is_digit_str(tok) && prev.map(String::as_str) == Some(".") && out.ends_with('.') {
+            out.push_str(tok);
+        } else if tok == "٪" || "،,.؟?!:؛)»".contains(tok.as_str()) {
             out.push_str(tok);
         } else if out.ends_with('(') || out.ends_with('«') {
             out.push_str(tok);
@@ -298,6 +342,20 @@ mod tests {
     }
 
     #[test]
+    fn test_decimal_and_math_single_digits() {
+        assert_eq!(process_persian_text("صفر ممیز یک ممیز شش", true), "۰.۱.۶");
+        assert_eq!(process_persian_text("دو بعلاوه سه مساوی پنج", true), "۲ + ۳ = ۵");
+        assert_eq!(process_persian_text("پنج درصد", true), "۵٪");
+        assert_eq!(process_persian_text("تا پنج دقیقه دیگه میام", true), "تا پنج دقیقه دیگه میام");
+    }
+
+    #[test]
+    fn test_joined_mi_and_nemi_half_space() {
+        let out = process_persian_text("نمیزاره و مینویسه ولی میوه و میدان خرابه", true);
+        assert_eq!(out, "نمی‌زاره و می‌نویسه ولی میوه و میدان خرابه");
+    }
+
+    #[test]
     fn test_separate_tens_not_summed() {
         assert_eq!(process_persian_text("ده بیست سی", true), "۱۰ ۲۰ ۳۰");
         assert_eq!(process_persian_text("ده و بیست و سی", true), "۱۰ و ۲۰ و ۳۰");
@@ -326,7 +384,7 @@ mod tests {
         );
         assert_eq!(
             process_persian_with_options("میشه فردا بریم", &opts),
-            "میشه فردا بریم؟"
+            "می‌شه فردا بریم؟"
         );
         assert_eq!(
             process_persian_with_options("من می‌خواستم برم ولی", &opts),

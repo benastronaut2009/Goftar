@@ -1356,7 +1356,7 @@ dependencies = [
 
 [[package]]
 name = "goftar-core"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "cpal",
  "serde",
@@ -1366,7 +1366,7 @@ dependencies = [
 
 [[package]]
 name = "goftar-desktop"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "arboard",
  "goftar-core",
