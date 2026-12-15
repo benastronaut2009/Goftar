@@ -1,3 +1,4 @@
+use crate::persian::auto_punct::SHORT_PAUSE_MARK;
 use std::path::Path;
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
@@ -40,10 +41,11 @@ impl WhisperTranscriber {
         chunk: &[f32],
         prompt_hint: Option<&str>,
     ) -> Result<String, String> {
-        if chunk.len() < 1600 {
+        if chunk.len() < 4_800 {
             return Ok(String::new());
         }
 
+        // مدل‌های ترانه بدون Timestamp آموزش دیده‌اند؛ حتماً باید true باشد
         let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
         params.set_language(Some("fa"));
         params.set_translate(false);
@@ -75,7 +77,12 @@ impl WhisperTranscriber {
 
         let mut result = String::new();
         for segment in state.as_iter() {
-            result.push_str(&segment.to_string());
+            if segment.no_speech_probability() > 0.78 {
+                continue;
+            }
+            if let Ok(t) = segment.to_str_lossy() {
+                result.push_str(&t);
+            }
         }
         Ok(result.trim().to_string())
     }
@@ -85,7 +92,7 @@ fn split_on_pauses(samples: &[f32]) -> Vec<&[f32]> {
     const SR: usize = 16_000;
     const MAX_CHUNK: usize = 12 * SR;
     const MIN_SPLIT: usize = 5 * SR;
-    const WIN: usize = 320;
+    const WIN: usize = 1600;
 
     if samples.len() <= MAX_CHUNK {
         return vec![samples];
@@ -112,7 +119,7 @@ fn split_on_pauses(samples: &[f32]) -> Vec<&[f32]> {
                 lowest_energy = energy;
                 best_pos = pos + WIN / 2;
             }
-            pos += WIN;
+            pos += WIN / 2;
         }
 
         chunks.push(&samples[start..best_pos]);
@@ -125,15 +132,18 @@ fn split_on_pauses(samples: &[f32]) -> Vec<&[f32]> {
 impl Transcriber for WhisperTranscriber {
     fn transcribe(&self, audio_pcm_16khz: &[f32], prompt_hint: Option<&str>) -> Result<String, String> {
         let chunks = split_on_pauses(audio_pcm_16khz);
-        let mut parts = Vec::with_capacity(chunks.len());
+        let mut out = String::new();
 
         for chunk in chunks {
             let text = self.transcribe_chunk(chunk, prompt_hint)?;
             if !text.is_empty() {
-                parts.push(text);
+                if !out.is_empty() {
+                    out.push(SHORT_PAUSE_MARK);
+                }
+                out.push_str(&text);
             }
         }
 
-        Ok(parts.join(" "))
+        Ok(out)
     }
 }

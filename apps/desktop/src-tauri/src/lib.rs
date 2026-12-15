@@ -1,30 +1,49 @@
+mod downloader;
+mod hardware;
+mod hotkey_hook;
 mod paste;
 
+use arboard::Clipboard;
+use downloader::{catalog, download_model_sync, ModelCatalogItem};
 use goftar_core::{
     audio::list_input_devices,
-    persian::process_persian_with_options,
+    persian::{auto_punct::strip_pause_markers, process_persian_with_options},
     streaming::StreamingSession,
     stt::WhisperTranscriber,
-    DictationState, GoftarConfig,
+    DictationState, GoftarConfig, HotkeyMode,
 };
-use serde::Serialize;
+use hardware::{detect_hardware, SystemHardware};
+use hotkey_hook::HookAction;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
 };
+use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     Emitter, Manager, PhysicalPosition, State, WindowEvent,
 };
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct HistoryItem {
+    id: u64,
+    timestamp_ms: u64,
+    text: String,
+    raw_text: String,
+    duration_ms: u128,
+}
+
 struct AppState {
     session: Mutex<Option<StreamingSession>>,
     transcriber: Mutex<Option<(String, bool, i32, Arc<WhisperTranscriber>)>>,
     config: Mutex<GoftarConfig>,
+    history: Mutex<Vec<HistoryItem>>,
     is_busy: AtomicBool,
+    download_cancel: Mutex<Option<Arc<AtomicBool>>>,
 }
 
 #[derive(Clone, Serialize)]
@@ -32,6 +51,13 @@ struct TranscriptionResult {
     raw_text: String,
     processed_text: String,
     duration_ms: u128,
+}
+
+fn now_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 fn run_with_large_stack<F, R>(f: F) -> Result<R, String>
@@ -47,6 +73,19 @@ where
     handle
         .join()
         .map_err(|_| "ترد پردازش صوت با خطا متوقف شد".to_string())?
+}
+
+fn writable_models_dir(app: &tauri::AppHandle) -> PathBuf {
+    let dev_models = [PathBuf::from("models"), PathBuf::from("../../../models")]
+        .into_iter()
+        .find(|d| d.exists());
+    if let Some(d) = dev_models {
+        d
+    } else if let Ok(data_dir) = app.path().app_data_dir() {
+        data_dir.join("models")
+    } else {
+        PathBuf::from("models")
+    }
 }
 
 fn model_search_dirs(app: &tauri::AppHandle) -> Vec<PathBuf> {
@@ -78,6 +117,11 @@ fn config_file_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(dir.join("config.json"))
 }
 
+fn history_file_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    Ok(dir.join("history.json"))
+}
+
 fn load_config_from_disk(app: &tauri::AppHandle) -> GoftarConfig {
     if let Ok(path) = config_file_path(app) {
         if let Ok(raw) = std::fs::read_to_string(path) {
@@ -86,7 +130,11 @@ fn load_config_from_disk(app: &tauri::AppHandle) -> GoftarConfig {
             }
         }
     }
-    GoftarConfig::default()
+    let hw = detect_hardware();
+    GoftarConfig {
+        gpu_device: hw.recommended_gpu_index,
+        ..GoftarConfig::default()
+    }
 }
 
 fn save_config_to_disk(app: &tauri::AppHandle, cfg: &GoftarConfig) -> Result<(), String> {
@@ -98,45 +146,68 @@ fn save_config_to_disk(app: &tauri::AppHandle, cfg: &GoftarConfig) -> Result<(),
     std::fs::write(path, json).map_err(|e| e.to_string())
 }
 
-fn set_escape_cancel_hotkey(app: &tauri::AppHandle, enable: bool) {
-    #[cfg(desktop)]
-    {
-        use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
-        let esc = Shortcut::new(None, Code::Escape);
-        let gs = app.global_shortcut();
-        let _ = gs.unregister(esc);
-        if enable {
-            let _ = gs.on_shortcut(esc, |app, _shortcut, event| {
-                if event.state() == ShortcutState::Pressed {
-                    cancel_dictation_from_hotkey(app.clone());
-                }
-            });
+fn load_history_from_disk(app: &tauri::AppHandle) -> Vec<HistoryItem> {
+    if let Ok(path) = history_file_path(app) {
+        if let Ok(raw) = std::fs::read_to_string(path) {
+            if let Ok(items) = serde_json::from_str::<Vec<HistoryItem>>(&raw) {
+                return items;
+            }
         }
     }
+    Vec::new()
 }
 
-fn register_dictation_hotkey(app: &tauri::AppHandle, hotkey: &str) -> Result<(), String> {
-    #[cfg(desktop)]
-    {
-        use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
-        let shortcut: Shortcut = hotkey
-            .parse()
-            .map_err(|e| format!("فرمت کلید میانبر معتبر نیست ({hotkey}): {e:?}"))?;
-        let gs = app.global_shortcut();
-        gs.unregister_all().map_err(|e| e.to_string())?;
-        gs.on_shortcut(shortcut, |app, _shortcut, event| {
-            if event.state() == ShortcutState::Pressed {
-                toggle_dictation_from_hotkey(app.clone());
-            }
-        })
-        .map_err(|e| {
-            format!("امکان ثبت میانبر {hotkey} وجود ندارد (احتمالاً برنامه دیگری اشغال کرده): {e}")
-        })?;
+fn save_history_to_disk(app: &tauri::AppHandle, items: &[HistoryItem]) -> Result<(), String> {
+    let path = history_file_path(app)?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    if let Some(tray) = app.tray_by_id("main-tray") {
-        let _ = tray.set_tooltip(Some(format!("گفتار | Goftar ({hotkey})")));
+    let json = serde_json::to_string_pretty(items).map_err(|e| e.to_string())?;
+    std::fs::write(path, json).map_err(|e| e.to_string())
+}
+
+fn append_history_item(app: &tauri::AppHandle, item: HistoryItem) {
+    let state = app.state::<AppState>();
+    let updated = {
+        let mut guard = match state.history.lock() {
+            Ok(g) => g,
+            Err(_) => return,
+        };
+        guard.insert(0, item);
+        if guard.len() > 50 {
+            guard.truncate(50);
+        }
+        guard.clone()
+    };
+    let _ = save_history_to_disk(app, &updated);
+    let _ = app.emit("history-updated", updated);
+}
+
+#[cfg(windows)]
+fn strip_overlay_win11_border() {
+    use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
+    use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW;
+
+    let title: Vec<u16> = "Goftar HUD\0".encode_utf16().collect();
+    unsafe {
+        let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
+        if !hwnd.is_null() {
+            let no_round: u32 = 1;
+            let no_border: u32 = 0xFFFFFFFE;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                33,
+                &no_round as *const u32 as *const _,
+                std::mem::size_of::<u32>() as u32,
+            );
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                34,
+                &no_border as *const u32 as *const _,
+                std::mem::size_of::<u32>() as u32,
+            );
+        }
     }
-    Ok(())
 }
 
 fn position_overlay_bottom_center(overlay: &tauri::WebviewWindow) {
@@ -156,8 +227,12 @@ fn emit_state(app: &tauri::AppHandle, state: DictationState) -> Result<(), Strin
         match &state {
             DictationState::Idle => {
                 let _ = overlay.hide();
+                hotkey_hook::set_recording_active(false);
             }
             DictationState::Error(_) => {
+                hotkey_hook::set_recording_active(false);
+                #[cfg(windows)]
+                strip_overlay_win11_border();
                 position_overlay_bottom_center(&overlay);
                 let _ = overlay.show();
                 let app_clone = app.clone();
@@ -169,6 +244,8 @@ fn emit_state(app: &tauri::AppHandle, state: DictationState) -> Result<(), Strin
                 });
             }
             _ => {
+                #[cfg(windows)]
+                strip_overlay_win11_border();
                 position_overlay_bottom_center(&overlay);
                 let _ = overlay.show();
             }
@@ -197,7 +274,7 @@ async fn get_or_load_transcriber(
     }
 
     let model_path = find_model_path(app, model_name)
-        .ok_or_else(|| format!("مدل {model_name} در پوشه models پیدا نشد."))?;
+        .ok_or_else(|| format!("مدل {model_name} پیدا نشد؛ لطفاً از بخش مدل‌ها دانلود کنید."))?;
 
     let loaded_res = tauri::async_runtime::spawn_blocking(move || {
         run_with_large_stack(move || {
@@ -236,15 +313,14 @@ async fn start_streaming_session(app: &tauri::AppHandle) -> Result<(), String> {
     }
 
     let engine = get_or_load_transcriber(app, &cfg.model_name, cfg.use_gpu, cfg.gpu_device).await?;
-    let prompt = Some("سلام، این یک متن فارسی روان با نرم‌افزار گفتار است.".to_string());
-    let session = StreamingSession::start(cfg.input_device, engine, prompt)?;
+    let session = StreamingSession::start(cfg.input_device, engine, None)?;
 
     {
         let mut guard = state.session.lock().map_err(|_| "قفل سشن".to_string())?;
         *guard = Some(session);
     }
 
-    set_escape_cancel_hotkey(app, true);
+    hotkey_hook::set_recording_active(true);
     emit_state(app, DictationState::Listening)?;
     Ok(())
 }
@@ -253,7 +329,7 @@ async fn run_stop_and_transcribe(
     app: &tauri::AppHandle,
     allow_auto_paste: bool,
 ) -> Result<TranscriptionResult, String> {
-    set_escape_cancel_hotkey(app, false);
+    hotkey_hook::set_recording_active(false);
     let state = app.state::<AppState>();
 
     let cfg = state
@@ -263,7 +339,7 @@ async fn run_stop_and_transcribe(
         .clone();
 
     let session = {
-        let mut guard = state.session.lock().map_err(|_| "خطا در قفل سشن".to_string())?;
+        let mut guard = state.session.lock().map_err(|_| "قفل سشن".to_string())?;
         guard
             .take()
             .ok_or_else(|| "هیچ ضبط فعالی وجود ندارد".to_string())?
@@ -276,8 +352,23 @@ async fn run_stop_and_transcribe(
         .map_err(|e| e.to_string())??;
 
     let processed_text = process_persian_with_options(&raw_text, &cfg.persian_options());
+    let clean_raw = strip_pause_markers(&raw_text);
 
     emit_state(app, DictationState::Idle)?;
+
+    if !processed_text.trim().is_empty() {
+        let ts = now_millis();
+        append_history_item(
+            app,
+            HistoryItem {
+                id: ts,
+                timestamp_ms: ts,
+                text: processed_text.clone(),
+                raw_text: clean_raw.clone(),
+                duration_ms,
+            },
+        );
+    }
 
     if allow_auto_paste && cfg.auto_paste && !processed_text.trim().is_empty() {
         let to_paste = processed_text.clone();
@@ -287,7 +378,7 @@ async fn run_stop_and_transcribe(
     }
 
     let res = TranscriptionResult {
-        raw_text,
+        raw_text: clean_raw,
         processed_text,
         duration_ms,
     };
@@ -295,37 +386,41 @@ async fn run_stop_and_transcribe(
     Ok(res)
 }
 
-fn cancel_dictation_from_hotkey(app: tauri::AppHandle) {
-    tauri::async_runtime::spawn(async move {
-        set_escape_cancel_hotkey(&app, false);
-        let state = app.state::<AppState>();
-        let session = state.session.lock().ok().and_then(|mut g| g.take());
-        if let Some(s) = session {
-            s.cancel();
-        }
-        let _ = emit_state(&app, DictationState::Idle);
-        let _ = app.emit("dictation-cancelled", ());
-    });
-}
-
-fn toggle_dictation_from_hotkey(app: tauri::AppHandle) {
+fn handle_hook_action(app: tauri::AppHandle, action: HookAction) {
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AppState>();
-        if state.is_busy.swap(true, Ordering::SeqCst) {
-            return;
-        }
-
-        let is_currently_recording = state.session.lock().map(|g| g.is_some()).unwrap_or(false);
-
-        if !is_currently_recording {
-            if let Err(e) = start_streaming_session(&app).await {
-                let _ = emit_state(&app, DictationState::Error(e));
+        match action {
+            HookAction::Cancel => {
+                let session = state.session.lock().ok().and_then(|mut g| g.take());
+                if let Some(s) = session {
+                    s.cancel();
+                }
+                let _ = emit_state(&app, DictationState::Idle);
+                let _ = app.emit("dictation-cancelled", ());
             }
-        } else if let Err(e) = run_stop_and_transcribe(&app, true).await {
-            let _ = emit_state(&app, DictationState::Error(e));
+            HookAction::Start => {
+                if state.is_busy.swap(true, Ordering::SeqCst) {
+                    return;
+                }
+                if let Err(e) = start_streaming_session(&app).await {
+                    let _ = emit_state(&app, DictationState::Error(e));
+                }
+                state.is_busy.store(false, Ordering::SeqCst);
+            }
+            HookAction::Stop => {
+                while state.is_busy.swap(true, Ordering::SeqCst) {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                if state.session.lock().map(|g| g.is_some()).unwrap_or(false) {
+                    if let Err(e) = run_stop_and_transcribe(&app, true).await {
+                        let _ = emit_state(&app, DictationState::Error(e));
+                    }
+                } else {
+                    let _ = emit_state(&app, DictationState::Idle);
+                }
+                state.is_busy.store(false, Ordering::SeqCst);
+            }
         }
-
-        state.is_busy.store(false, Ordering::SeqCst);
     });
 }
 
@@ -339,26 +434,67 @@ fn get_config(state: State<'_, AppState>) -> Result<GoftarConfig, String> {
 }
 
 #[tauri::command]
-fn pause_hotkey(app: tauri::AppHandle) -> Result<(), String> {
-    #[cfg(desktop)]
+fn get_history(state: State<'_, AppState>) -> Result<Vec<HistoryItem>, String> {
+    state
+        .history
+        .lock()
+        .map(|g| g.clone())
+        .map_err(|_| "خطا در خواندن تاریخچه".to_string())
+}
+
+#[tauri::command]
+fn delete_history_item(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    id: u64,
+) -> Result<Vec<HistoryItem>, String> {
+    let updated = {
+        let mut guard = state
+            .history
+            .lock()
+            .map_err(|_| "خطا در قفل تاریخچه".to_string())?;
+        guard.retain(|item| item.id != id);
+        guard.clone()
+    };
+    save_history_to_disk(&app, &updated)?;
+    let _ = app.emit("history-updated", updated.clone());
+    Ok(updated)
+}
+
+#[tauri::command]
+fn clear_history(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Vec<HistoryItem>, String> {
     {
-        use tauri_plugin_global_shortcut::GlobalShortcutExt;
-        app.global_shortcut()
-            .unregister_all()
-            .map_err(|e| e.to_string())?;
+        let mut guard = state
+            .history
+            .lock()
+            .map_err(|_| "خطا در قفل تاریخچه".to_string())?;
+        guard.clear();
     }
+    save_history_to_disk(&app, &[])?;
+    let _ = app.emit("history-updated", Vec::<HistoryItem>::new());
+    Ok(Vec::new())
+}
+
+#[tauri::command]
+fn copy_to_clipboard(text: String) -> Result<(), String> {
+    let mut cb = Clipboard::new().map_err(|e| format!("خطا در دسترسی به کلیپ‌بورد: {e}"))?;
+    cb.set_text(text)
+        .map_err(|e| format!("خطا در کپی کردن متن: {e}"))
+}
+
+#[tauri::command]
+fn pause_hotkey() -> Result<(), String> {
+    hotkey_hook::start_capture();
     Ok(())
 }
 
 #[tauri::command]
-fn resume_hotkey(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    let hotkey = state
-        .config
-        .lock()
-        .map_err(|_| "خطا در قفل تنظیمات".to_string())?
-        .hotkey
-        .clone();
-    register_dictation_hotkey(&app, &hotkey)
+fn resume_hotkey() -> Result<(), String> {
+    hotkey_hook::stop_capture();
+    Ok(())
 }
 
 #[tauri::command]
@@ -367,20 +503,20 @@ fn save_config(
     state: State<'_, AppState>,
     new_config: GoftarConfig,
 ) -> Result<GoftarConfig, String> {
-    let old_hotkey = {
-        let guard = state
-            .config
-            .lock()
-            .map_err(|_| "خطا در قفل تنظیمات".to_string())?;
-        guard.hotkey.clone()
-    };
-
-    if let Err(e) = register_dictation_hotkey(&app, &new_config.hotkey) {
-        let _ = register_dictation_hotkey(&app, &old_hotkey);
-        return Err(e);
-    }
-
+    hotkey_hook::update_binding(&new_config.hotkey, new_config.hotkey_mode.clone())?;
+    hotkey_hook::stop_capture();
     save_config_to_disk(&app, &new_config)?;
+
+    if let Some(tray) = app.tray_by_id("main-tray") {
+        let mode_str = match new_config.hotkey_mode {
+            HotkeyMode::Hold => "نگه‌داشتن",
+            HotkeyMode::Toggle => "ضربه",
+        };
+        let _ = tray.set_tooltip(Some(format!(
+            "گفتار | Goftar ({} - {})",
+            new_config.hotkey, mode_str
+        )));
+    }
 
     {
         let mut guard = state
@@ -390,6 +526,83 @@ fn save_config(
         *guard = new_config.clone();
     }
     Ok(new_config)
+}
+
+#[tauri::command]
+fn get_system_hardware() -> SystemHardware {
+    detect_hardware()
+}
+
+#[tauri::command]
+fn get_model_catalog() -> Vec<ModelCatalogItem> {
+    catalog()
+}
+
+#[tauri::command]
+async fn download_model(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    model_name: String,
+) -> Result<String, String> {
+    let cancel_flag = Arc::new(AtomicBool::new(false));
+    {
+        let mut g = state
+            .download_cancel
+            .lock()
+            .map_err(|_| "قفل دانلود".to_string())?;
+        if let Some(old) = g.take() {
+            old.store(true, Ordering::Relaxed);
+        }
+        *g = Some(Arc::clone(&cancel_flag));
+    }
+
+    let target_dir = writable_models_dir(&app);
+    let app_clone = app.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        download_model_sync(&app_clone, &model_name, target_dir, cancel_flag)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    Ok(res.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn cancel_model_download(state: State<'_, AppState>) {
+    if let Ok(mut g) = state.download_cancel.lock() {
+        if let Some(flag) = g.take() {
+            flag.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+#[tauri::command]
+fn get_autostart_enabled(app: tauri::AppHandle) -> bool {
+    #[cfg(desktop)]
+    {
+        use tauri_plugin_autostart::ManagerExt;
+        return app.autolaunch().is_enabled().unwrap_or(false);
+    }
+    #[cfg(not(desktop))]
+    false
+}
+
+#[tauri::command]
+fn set_autostart_enabled(app: tauri::AppHandle, enable: bool) -> Result<bool, String> {
+    #[cfg(desktop)]
+    {
+        use tauri_plugin_autostart::ManagerExt;
+        let mgr = app.autolaunch();
+        if enable {
+            mgr.enable()
+                .map_err(|e| format!("خطا در فعال‌سازی اجرای خودکار: {e}"))?;
+        } else {
+            let _ = mgr.disable();
+        }
+        return Ok(mgr.is_enabled().unwrap_or(enable));
+    }
+    #[cfg(not(desktop))]
+    Ok(false)
 }
 
 #[tauri::command]
@@ -417,16 +630,7 @@ fn list_microphones() -> Vec<String> {
 
 #[tauri::command]
 fn open_models_folder(app: tauri::AppHandle) -> Result<(), String> {
-    let dev_models = [PathBuf::from("models"), PathBuf::from("../../../models")]
-        .into_iter()
-        .find(|d| d.exists());
-    let target = if let Some(d) = dev_models {
-        d
-    } else if let Ok(data_dir) = app.path().app_data_dir() {
-        data_dir.join("models")
-    } else {
-        PathBuf::from("models")
-    };
+    let target = writable_models_dir(&app);
     let _ = std::fs::create_dir_all(&target);
     #[cfg(windows)]
     {
@@ -474,7 +678,7 @@ async fn start_recording(app: tauri::AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 async fn cancel_recording(app: tauri::AppHandle) -> Result<(), String> {
-    cancel_dictation_from_hotkey(app);
+    handle_hook_action(app, HookAction::Cancel);
     Ok(())
 }
 
@@ -493,21 +697,40 @@ fn show_main_window(app: &tauri::AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    #[cfg(desktop)]
+    {
+        use tauri_plugin_autostart::MacosLauncher;
+        builder = builder.plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            None,
+        ));
+    }
+
+    builder
         .manage(AppState {
             session: Mutex::new(None),
             transcriber: Mutex::new(None),
             config: Mutex::new(GoftarConfig::default()),
+            history: Mutex::new(Vec::new()),
             is_busy: AtomicBool::new(false),
+            download_cancel: Mutex::new(None),
         })
         .setup(|app| {
             let loaded_cfg = load_config_from_disk(app.handle());
+            let loaded_hist = load_history_from_disk(app.handle());
             {
                 let state = app.state::<AppState>();
                 if let Ok(mut guard) = state.config.lock() {
                     *guard = loaded_cfg.clone();
                 }
+                if let Ok(mut h_guard) = state.history.lock() {
+                    *h_guard = loaded_hist;
+                }
             }
+
+            #[cfg(windows)]
+            strip_overlay_win11_border();
 
             let show_i = MenuItem::with_id(app, "show", "نمایش گفتار", true, None::<&str>)?;
             let quit_i = MenuItem::with_id(app, "quit", "خروج کامل", true, None::<&str>)?;
@@ -519,14 +742,7 @@ pub fn run() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => show_main_window(app),
-                    "quit" => {
-                        #[cfg(desktop)]
-                        {
-                            use tauri_plugin_global_shortcut::GlobalShortcutExt;
-                            let _ = app.global_shortcut().unregister_all();
-                        }
-                        app.exit(0);
-                    }
+                    "quit" => app.exit(0),
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
@@ -545,16 +761,15 @@ pub fn run() {
             }
             tray_builder.build(app)?;
 
-            #[cfg(desktop)]
-            {
-                app.handle()
-                    .plugin(tauri_plugin_global_shortcut::Builder::new().build())?;
-                if let Err(e) = register_dictation_hotkey(app.handle(), &loaded_cfg.hotkey) {
-                    eprintln!("Hotkey registration warning: {e}");
-                }
+            let hook_app = app.handle().clone();
+            if let Err(e) = hotkey_hook::init_hook(
+                &loaded_cfg.hotkey,
+                loaded_cfg.hotkey_mode.clone(),
+                move |action| handle_hook_action(hook_app.clone(), action),
+            ) {
+                eprintln!("Keyboard hook warning: {e}");
             }
 
-            // پیش‌بارگذاری مدل در پس‌زمینه تا اولین ضبط هم سریع باشد
             let app_preload = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let _ = get_or_load_transcriber(
@@ -579,8 +794,18 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_config,
             save_config,
+            get_history,
+            delete_history_item,
+            clear_history,
+            copy_to_clipboard,
             pause_hotkey,
             resume_hotkey,
+            get_system_hardware,
+            get_model_catalog,
+            download_model,
+            cancel_model_download,
+            get_autostart_enabled,
+            set_autostart_enabled,
             list_available_models,
             list_microphones,
             open_models_folder,

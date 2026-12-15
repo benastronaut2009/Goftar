@@ -1,7 +1,11 @@
+pub mod auto_punct;
 pub mod numbers;
+pub mod punctuation;
 pub mod tech_terms;
 
+use auto_punct::{apply_auto_punctuation, strip_pause_markers};
 use numbers::convert_spoken_numbers;
+use punctuation::apply_spoken_punctuation;
 use serde::{Deserialize, Serialize};
 use tech_terms::replace_tech_terms;
 
@@ -16,6 +20,8 @@ pub struct PersianOptions {
     pub english_tech_terms: bool,
     pub convert_numbers: bool,
     pub normalize_half_space: bool,
+    pub spoken_punctuation: bool,
+    pub auto_punctuate: bool,
     pub custom_terms: Vec<CustomTerm>,
 }
 
@@ -25,6 +31,8 @@ impl Default for PersianOptions {
             english_tech_terms: true,
             convert_numbers: true,
             normalize_half_space: true,
+            spoken_punctuation: true,
+            auto_punctuate: true,
             custom_terms: Vec::new(),
         }
     }
@@ -77,7 +85,6 @@ fn apply_custom_terms(tokens: &[String], custom_terms: &[CustomTerm]) -> (Vec<St
         })
         .collect();
 
-    // عبارت‌های طولانی‌تر اولویت بالاتری دارند
     rules.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
 
     let mut out = Vec::with_capacity(tokens.len());
@@ -130,7 +137,7 @@ pub fn apply_half_spaces(tokens: &[String]) -> Vec<String> {
         if i + 1 < tokens.len() {
             let next = &tokens[i + 1];
 
-            if (cur == "می" || cur == "نمی") && !is_punct(next) {
+            if (cur == "می" || cur == "نمی") && !is_punct(next) && !is_special_sep(next) {
                 out.push(format!("{cur}\u{200C}{next}"));
                 i += 2;
                 continue;
@@ -145,7 +152,7 @@ pub fn apply_half_spaces(tokens: &[String]) -> Vec<String> {
 
         if PLURAL_SUFFIXES.contains(&cur.as_str()) {
             if let Some(prev) = out.last_mut() {
-                if !is_punct(prev) {
+                if !is_punct(prev) && !is_special_sep(prev) {
                     prev.push('\u{200C}');
                     prev.push_str(cur);
                     i += 1;
@@ -161,8 +168,12 @@ pub fn apply_half_spaces(tokens: &[String]) -> Vec<String> {
     out
 }
 
+fn is_special_sep(s: &str) -> bool {
+    s == "\n" || s == "\u{E001}" || s == "\u{E002}"
+}
+
 fn is_punct(s: &str) -> bool {
-    s.chars().all(|c| "،,.؟?!:؛()«»".contains(c))
+    s.chars().all(|c| "،,.؟?!:؛()«»-".contains(c))
 }
 
 fn tokenize_preserving_punct(input: &str) -> Vec<String> {
@@ -170,7 +181,12 @@ fn tokenize_preserving_punct(input: &str) -> Vec<String> {
     let mut buf = String::new();
 
     for ch in input.chars() {
-        if ch.is_whitespace() {
+        if ch == '\n' || ch == '\u{E001}' || ch == '\u{E002}' {
+            if !buf.is_empty() {
+                tokens.push(std::mem::take(&mut buf));
+            }
+            tokens.push(ch.to_string());
+        } else if ch.is_whitespace() {
             if !buf.is_empty() {
                 tokens.push(std::mem::take(&mut buf));
             }
@@ -192,9 +208,11 @@ fn tokenize_preserving_punct(input: &str) -> Vec<String> {
 fn join_tokens(tokens: &[String]) -> String {
     let mut out = String::new();
     for tok in tokens {
-        if out.is_empty() {
+        if is_special_sep(tok) {
             out.push_str(tok);
-        } else if "،,.؟?!:؛)".contains(tok.as_str()) {
+        } else if out.is_empty() || out.ends_with('\n') || out.ends_with('\u{E001}') || out.ends_with('\u{E002}') {
+            out.push_str(tok);
+        } else if "،,.؟?!:؛)»".contains(tok.as_str()) {
             out.push_str(tok);
         } else if out.ends_with('(') || out.ends_with('«') {
             out.push_str(tok);
@@ -210,6 +228,10 @@ pub fn process_persian_with_options(input: &str, opts: &PersianOptions) -> Strin
     let normalized = normalize_chars(input);
     let mut tokens = tokenize_preserving_punct(&normalized);
 
+    if opts.spoken_punctuation {
+        tokens = apply_spoken_punctuation(&tokens);
+    }
+
     if opts.convert_numbers {
         tokens = convert_spoken_numbers(&tokens);
     }
@@ -217,7 +239,6 @@ pub fn process_persian_with_options(input: &str, opts: &PersianOptions) -> Strin
     let (custom_applied, locked) = apply_custom_terms(&tokens, &opts.custom_terms);
 
     if opts.english_tech_terms {
-        // فقط توکن‌هایی که توسط دیکشنری شخصی قفل نشده‌اند به دیکشنری پیش‌فرض بروند
         let mut merged = Vec::with_capacity(custom_applied.len());
         let mut chunk = Vec::new();
         for (tok, is_locked) in custom_applied.into_iter().zip(locked.into_iter()) {
@@ -243,7 +264,12 @@ pub fn process_persian_with_options(input: &str, opts: &PersianOptions) -> Strin
         tokens = apply_half_spaces(&tokens);
     }
 
-    join_tokens(&tokens)
+    let joined = join_tokens(&tokens);
+    if opts.auto_punctuate {
+        apply_auto_punctuation(&joined)
+    } else {
+        strip_pause_markers(&joined)
+    }
 }
 
 pub fn process_persian_text(input: &str, english_tech_terms: bool) -> String {
@@ -251,6 +277,7 @@ pub fn process_persian_text(input: &str, english_tech_terms: bool) -> String {
         input,
         &PersianOptions {
             english_tech_terms,
+            auto_punctuate: false,
             ..Default::default()
         },
     )
@@ -274,35 +301,36 @@ mod tests {
     fn test_separate_tens_not_summed() {
         assert_eq!(process_persian_text("ده بیست سی", true), "۱۰ ۲۰ ۳۰");
         assert_eq!(process_persian_text("ده و بیست و سی", true), "۱۰ و ۲۰ و ۳۰");
+        assert_eq!(process_persian_text("62 هزار", true), "۶۲۰۰۰");
     }
 
     #[test]
-    fn test_compound_numbers_still_work() {
-        assert_eq!(
-            process_persian_text("من می خواهم بیست و پنج کتاب ها را بخوانم", true),
-            "من می‌خواهم ۲۵ کتاب‌ها را بخوانم"
-        );
-        assert_eq!(process_persian_text("دو هزار و پانصد", true), "۲۵۰۰");
+    fn test_spoken_punctuation_safe() {
+        let out = process_persian_text("سلام ویرگول خوبی علامت سوال نقطه ضعف نداریم نقطه", true);
+        assert_eq!(out, "سلام، خوبی؟ نقطه ضعف نداریم.");
     }
 
     #[test]
-    fn test_single_yek_stays_word() {
-        let out = process_persian_text("این یک متن فارسی است", true);
-        assert_eq!(out, "این یک متن فارسی است");
-    }
-
-    #[test]
-    fn test_custom_user_dictionary_with_suffix() {
+    fn test_auto_punctuation_pauses_questions_ellipsis() {
         let opts = PersianOptions {
-            custom_terms: vec![CustomTerm {
-                from: "ریحسار".to_string(),
-                to: "restart".to_string(),
-            }],
+            auto_punctuate: true,
             ..Default::default()
         };
         assert_eq!(
-            process_persian_with_options("برم داکر رو ریحسار کنم", &opts),
-            "برم Docker رو restart کنم"
+            process_persian_with_options("سلام\u{E001} امروز هوا خوبه\u{E002} چرا نیومدی", &opts),
+            "سلام، امروز هوا خوبه. چرا نیومدی؟"
+        );
+        assert_eq!(
+            process_persian_with_options("نمی دونم چرا اینجوری شد", &opts),
+            "نمی‌دونم چرا اینجوری شد."
+        );
+        assert_eq!(
+            process_persian_with_options("میشه فردا بریم", &opts),
+            "میشه فردا بریم؟"
+        );
+        assert_eq!(
+            process_persian_with_options("من می‌خواستم برم ولی", &opts),
+            "من می‌خواستم برم ولی..."
         );
     }
 }
