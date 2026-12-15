@@ -188,7 +188,8 @@ pub fn apply_auto_punctuation(input_with_markers: &str) -> String {
         clause.clear();
     };
 
-    for ch in input_with_markers.chars() {
+    let chars: Vec<char> = input_with_markers.chars().collect();
+    for (idx, &ch) in chars.iter().enumerate() {
         if ch == SHORT_PAUSE_MARK {
             flush_clause(&mut current_clause, &mut out, true);
         } else if ch == LONG_PAUSE_MARK || ch == '\n' {
@@ -198,7 +199,14 @@ pub fn apply_auto_punctuation(input_with_markers: &str) -> String {
             }
         } else {
             current_clause.push(ch);
-            if matches!(ch, '.' | '؟' | '!' | '؛') {
+            let next_is_digit = chars
+                .get(idx + 1)
+                .is_some_and(|c| c.is_ascii_digit() || ('۰'..='۹').contains(c));
+            let prev_is_digit = idx > 0
+                && (chars[idx - 1].is_ascii_digit() || ('۰'..='۹').contains(&chars[idx - 1]));
+            let is_decimal_dot = ch == '.' && (prev_is_digit && next_is_digit);
+
+            if !is_decimal_dot && matches!(ch, '.' | '؟' | '!' | '؛') {
                 let t = current_clause.trim().to_string();
                 if !out.is_empty() && !out.ends_with('\n') && !out.ends_with(' ') {
                     out.push(' ');

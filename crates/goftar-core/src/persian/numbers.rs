@@ -20,6 +20,10 @@ fn parse_integer_token(w: &str) -> Option<u64> {
     Some(val)
 }
 
+fn is_numeric_output_token(w: &str) -> bool {
+    !w.is_empty() && w.chars().all(|c| persian_or_ascii_digit_to_u64(c).is_some())
+}
+
 fn single_digit_val(w: &str) -> Option<u64> {
     match w {
         "صفر" => Some(0),
@@ -81,6 +85,37 @@ fn multiplier_val(w: &str) -> Option<u64> {
     }
 }
 
+fn any_number_word_ahead(tokens: &[String], idx: usize) -> bool {
+    tokens
+        .get(idx)
+        .is_some_and(|w| parse_integer_token(w).is_some() || compound_word_val_and_tier(w).is_some() || multiplier_val(w).is_some())
+}
+
+/// تشخیص عملگرهای ریاضی و ممیز در موقعیت idx
+fn math_op_at(tokens: &[String], idx: usize, prev_was_number: bool) -> Option<(&'static str, usize)> {
+    let cur = tokens.get(idx)?.as_str();
+    let next_is_num = any_number_word_ahead(tokens, idx + 1);
+
+    match cur {
+        "ممیز" | "ممیزه" if prev_was_number || next_is_num => Some((".", 1)),
+        "بعلاوه" | "به‌علاوه" => Some(("+", 1)),
+        "به" if tokens.get(idx + 1).map(String::as_str) == Some("علاوه") => Some(("+", 2)),
+        "جمع" if prev_was_number && next_is_num => Some(("+", 1)),
+        "منهای" => Some(("-", 1)),
+        "منفی" if prev_was_number && next_is_num => Some(("-", 1)),
+        "ضربدر" => Some(("×", 1)),
+        "ضرب" if tokens.get(idx + 1).map(String::as_str) == Some("در") => Some(("×", 2)),
+        "تقسیم" if tokens.get(idx + 1).map(String::as_str) == Some("بر") => Some(("÷", 2)),
+        "مساوی" | "مساویه" if prev_was_number => Some(("=", 1)),
+        "درصد" if prev_was_number => Some(("٪", 1)),
+        _ => None,
+    }
+}
+
+fn is_math_symbol(s: &str) -> bool {
+    matches!(s, "." | "+" | "-" | "×" | "÷" | "=" | "٪")
+}
+
 pub fn to_persian_digits(s: &str) -> String {
     s.chars()
         .map(|c| match c {
@@ -90,25 +125,23 @@ pub fn to_persian_digits(s: &str) -> String {
         .collect()
 }
 
-const NUMBER_PREFIXES: &[&str] = &[
-    "عدد", "شماره", "نمره", "ساعت", "صفحه", "بخش", "فصل", "طبقه", "درجه", "نسخه", "پلاک", "مدل",
-];
-
 pub fn convert_spoken_numbers(tokens: &[String]) -> Vec<String> {
-    let mut out = Vec::with_capacity(tokens.len());
+    let mut out: Vec<String> = Vec::with_capacity(tokens.len());
     let mut i = 0;
 
     while i < tokens.len() {
-        // حالت ۰: اگر قبل از یک رقم تکی کلماتی مثل «عدد»، «ساعت»، «شماره» باشد (عدد یک -> عدد ۱)
-        if i > 0 && NUMBER_PREFIXES.contains(&tokens[i - 1].as_str()) {
-            if let Some(d) = single_digit_val(&tokens[i]) {
-                out.push(to_persian_digits(&d.to_string()));
-                i += 1;
-                continue;
-            }
+        let prev_is_num = out.last().is_some_and(|w| is_numeric_output_token(w));
+        let prev_is_math = out.last().is_some_and(|w| is_math_symbol(w) && w != "٪");
+
+        // ۰) عملگرهای ریاضی و ممیز
+        if let Some((sym, step)) = math_op_at(tokens, i, prev_is_num) {
+            // حالت خاص عدد اعشاری پیوسته بدون فاصله (۰ + . + ۱ -> بعداً در join بهم می‌چسبد)
+            out.push(sym.to_string());
+            i += step;
+            continue;
         }
 
-        // حالت ۱: دنباله حداقل ۲ رقم حروفی پشت‌سرهم (مثل: یک دو سه -> ۱ ۲ ۳)
+        // ۱) دنباله حداقل ۲ رقم حروفی پشت‌سرهم (مثل: یک دو سه -> ۱ ۲ ۳)
         if single_digit_val(&tokens[i]).is_some() {
             let mut j = i;
             while j < tokens.len() && single_digit_val(&tokens[j]).is_some() {
@@ -122,9 +155,18 @@ pub fn convert_spoken_numbers(tokens: &[String]) -> Vec<String> {
                 i = j;
                 continue;
             }
+
+            // ۱-ب) تک‌رقم در کنار ممیز یا عملگر ریاضی/درصد (مثل: صفر ممیز پنج -> ۰.۵)
+            let next_is_math = math_op_at(tokens, i + 1, true).is_some();
+            if prev_is_math || next_is_math {
+                let d = single_digit_val(&tokens[i]).unwrap();
+                out.push(to_persian_digits(&d.to_string()));
+                i += 1;
+                continue;
+            }
         }
 
-        // حالت ۲: عدد رقمی + ضریب (مثل: "62 هزار" -> "۶۲۰۰۰")
+        // ۲) عدد رقمی + ضریب (مثل: "62 هزار" -> "۶۲۰۰۰")
         if let Some(num_val) = parse_integer_token(&tokens[i]) {
             if i + 1 < tokens.len() && multiplier_val(&tokens[i + 1]).is_some() {
                 let mut total: u64 = 0;
@@ -183,14 +225,13 @@ pub fn convert_spoken_numbers(tokens: &[String]) -> Vec<String> {
                 i = j;
                 continue;
             } else {
-                // تبدیل ارقام انگلیسی معمولی (62 -> ۶۲)
                 out.push(to_persian_digits(&tokens[i]));
                 i += 1;
                 continue;
             }
         }
 
-        // حالت ۳: اعداد ترکیبی حروفی با بررسی نزولی بودن مرتبه مکانی
+        // ۳) اعداد ترکیبی حروفی با بررسی نزولی بودن مرتبه مکانی
         let is_compound_start = compound_word_val_and_tier(&tokens[i]).is_some_and(|(_, t)| t >= 1)
             || multiplier_val(&tokens[i]).is_some()
             || (single_digit_val(&tokens[i]).is_some()
