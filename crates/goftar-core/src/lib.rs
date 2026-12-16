@@ -12,6 +12,7 @@ pub enum DictationState {
     Idle,
     Listening,
     Processing,
+    Cancelled,
     Error(String),
 }
 
@@ -37,6 +38,12 @@ pub struct GoftarConfig {
     pub spoken_punctuation: bool,
     pub auto_punctuate: bool,
     pub auto_paste: bool,
+    pub ui_language: String,
+    pub ui_theme: String,
+    pub hud_position: String,
+    pub window_maximized: bool,
+    pub window_width: u32,
+    pub window_height: u32,
     pub custom_terms: Vec<CustomTerm>,
 }
 
@@ -55,6 +62,12 @@ impl Default for GoftarConfig {
             spoken_punctuation: true,
             auto_punctuate: true,
             auto_paste: true,
+            ui_language: "fa".to_string(),
+            ui_theme: "dark".to_string(),
+            hud_position: "bottom".to_string(),
+            window_maximized: false,
+            window_width: 780,
+            window_height: 740,
             custom_terms: vec![CustomTerm {
                 from: "ریحسار".to_string(),
                 to: "restart".to_string(),

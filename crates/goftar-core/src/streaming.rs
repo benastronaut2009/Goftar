@@ -1,9 +1,9 @@
-use crate::audio::{build_mono_stream, open_input_device, prepare_for_whisper};
+use crate::audio::{build_mono_stream_with_meter, open_input_device, prepare_for_whisper};
 use crate::persian::auto_punct::{LONG_PAUSE_MARK, SHORT_PAUSE_MARK};
 use crate::stt::{Transcriber, WhisperTranscriber};
 use cpal::traits::StreamTrait;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU32, Ordering},
     Arc, Mutex,
 };
 use std::thread::{self, JoinHandle};
@@ -15,17 +15,16 @@ pub struct StreamingSession {
 }
 
 fn has_speech_energy(pcm_16khz: &[f32]) -> bool {
-    if pcm_16khz.len() < 6_400 {
+    if pcm_16khz.len() < 4_000 {
         return false;
     }
     let energy: f32 = pcm_16khz.iter().map(|s| s * s).sum();
     let rms = (energy / pcm_16khz.len() as f32).sqrt();
-    let peak = pcm_16khz.iter().fold(0.0_f32, |m, &x| m.max(x.abs()));
-    rms > 0.011 && peak > 0.035
+    rms > 0.008
 }
 
 fn measure_silence_ms_around(buf: &[f32], pos: usize, sample_rate: u32) -> u32 {
-    let win = ((sample_rate as usize) / 50).max(160); // 20ms
+    let win = ((sample_rate as usize) / 50).max(160);
     let thresh = 0.016_f32;
     let mut silent_frames = 0usize;
 
@@ -60,6 +59,15 @@ impl StreamingSession {
         engine: Arc<WhisperTranscriber>,
         prompt_hint: Option<String>,
     ) -> Result<Self, String> {
+        Self::start_with_meter(device_name, engine, prompt_hint, None)
+    }
+
+    pub fn start_with_meter(
+        device_name: Option<String>,
+        engine: Arc<WhisperTranscriber>,
+        prompt_hint: Option<String>,
+        level_bits: Option<Arc<AtomicU32>>,
+    ) -> Result<Self, String> {
         let stop_flag = Arc::new(AtomicBool::new(false));
         let cancel_flag = Arc::new(AtomicBool::new(false));
 
@@ -80,13 +88,14 @@ impl StreamingSession {
                 };
 
                 let samples = Arc::new(Mutex::new(Vec::<f32>::with_capacity(48_000 * 30)));
-                let (stream, sample_rate) = match build_mono_stream(&device, Arc::clone(&samples)) {
-                    Ok(s) => s,
-                    Err(e) => {
-                        let _ = ready_tx.send(Err(e.clone()));
-                        return Err(e);
-                    }
-                };
+                let (stream, sample_rate) =
+                    match build_mono_stream_with_meter(&device, Arc::clone(&samples), level_bits) {
+                        Ok(s) => s,
+                        Err(e) => {
+                            let _ = ready_tx.send(Err(e.clone()));
+                            return Err(e);
+                        }
+                    };
 
                 if let Err(e) = stream.play() {
                     let msg = format!("خطا در شروع ضبط: {e}");

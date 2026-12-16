@@ -1,6 +1,6 @@
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU32, Ordering},
     Arc, Mutex,
 };
 use std::thread::{self, JoinHandle};
@@ -28,9 +28,7 @@ pub fn list_input_devices() -> Vec<String> {
 
 pub(crate) fn open_input_device(device_name: Option<&str>) -> Result<cpal::Device, String> {
     let host = cpal::default_host();
-    let selected_name = device_name
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
+    let selected_name = device_name.map(str::trim).filter(|s| !s.is_empty());
 
     if let Some(target) = selected_name {
         host.input_devices()
@@ -49,9 +47,10 @@ pub(crate) fn open_input_device(device_name: Option<&str>) -> Result<cpal::Devic
     .ok_or_else(|| "هیچ میکروفونی روی سیستم پیدا نشد".to_string())
 }
 
-pub(crate) fn build_mono_stream(
+pub(crate) fn build_mono_stream_with_meter(
     device: &cpal::Device,
     samples_writer: Arc<Mutex<Vec<f32>>>,
+    level_bits: Option<Arc<AtomicU32>>,
 ) -> Result<(cpal::Stream, u32), String> {
     let supported = device
         .default_input_config()
@@ -66,7 +65,7 @@ pub(crate) fn build_mono_stream(
     let stream = match sample_format {
         cpal::SampleFormat::F32 => device.build_input_stream(
             &config,
-            move |data: &[f32], _| push_mono_f32(data, channels, &samples_writer),
+            move |data: &[f32], _| push_mono_f32(data, channels, &samples_writer, level_bits.as_ref()),
             err_fn,
             None,
         ),
@@ -74,7 +73,7 @@ pub(crate) fn build_mono_stream(
             &config,
             move |data: &[i16], _| {
                 let converted: Vec<f32> = data.iter().map(|&s| s as f32 / 32768.0).collect();
-                push_mono_f32(&converted, channels, &samples_writer);
+                push_mono_f32(&converted, channels, &samples_writer, level_bits.as_ref());
             },
             err_fn,
             None,
@@ -84,7 +83,7 @@ pub(crate) fn build_mono_stream(
             move |data: &[u16], _| {
                 let converted: Vec<f32> =
                     data.iter().map(|&s| (s as f32 - 32768.0) / 32768.0).collect();
-                push_mono_f32(&converted, channels, &samples_writer);
+                push_mono_f32(&converted, channels, &samples_writer, level_bits.as_ref());
             },
             err_fn,
             None,
@@ -121,13 +120,14 @@ impl MicRecorder {
             };
 
             let samples = Arc::new(Mutex::new(Vec::<f32>::with_capacity(48_000 * 15)));
-            let (stream, sample_rate) = match build_mono_stream(&device, Arc::clone(&samples)) {
-                Ok(s) => s,
-                Err(e) => {
-                    let _ = ready_tx.send(Err(e.clone()));
-                    return Err(e);
-                }
-            };
+            let (stream, sample_rate) =
+                match build_mono_stream_with_meter(&device, Arc::clone(&samples), None) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        let _ = ready_tx.send(Err(e.clone()));
+                        return Err(e);
+                    }
+                };
 
             if let Err(e) = stream.play() {
                 let msg = format!("خطا در شروع ضبط: {e}");
@@ -168,18 +168,43 @@ impl MicRecorder {
     }
 }
 
-fn push_mono_f32(interleaved: &[f32], channels: usize, out: &Arc<Mutex<Vec<f32>>>) {
-    if channels == 0 {
+fn push_mono_f32(
+    interleaved: &[f32],
+    channels: usize,
+    out: &Arc<Mutex<Vec<f32>>>,
+    level_bits: Option<&Arc<AtomicU32>>,
+) {
+    if channels == 0 || interleaved.is_empty() {
         return;
     }
+
+    let mut energy = 0.0_f32;
+    let mut count = 0usize;
+
     if let Ok(mut buf) = out.lock() {
         if channels == 1 {
             buf.extend_from_slice(interleaved);
+            for &s in interleaved {
+                energy += s * s;
+            }
+            count = interleaved.len();
         } else {
             for frame in interleaved.chunks_exact(channels) {
                 let sum: f32 = frame.iter().sum();
-                buf.push(sum / channels as f32);
+                let m = sum / channels as f32;
+                buf.push(m);
+                energy += m * m;
+                count += 1;
             }
+        }
+    }
+
+    if let Some(atom) = level_bits {
+        if count > 0 {
+            let rms = (energy / count as f32).sqrt();
+            // منحنی نرم برای نمایش زیبا در سکوت، صدای آرام و صدای بلند
+            let normalized = ((rms * 14.0).sqrt()).clamp(0.0, 1.0);
+            atom.store(normalized.to_bits(), Ordering::Relaxed);
         }
     }
 }

@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Goftar",
-  "version": "0.1.6",
+  "version": "0.2.6",
   "identifier": "org.goftar.app",
   "build": {
     "frontendDist": "../ui"
@@ -13,8 +13,12 @@
         "label": "main",
         "title": "گفتار | Goftar",
         "url": "index.html",
-        "width": 820,
-        "height": 680,
+        "width": 780,
+        "height": 740,
+        "minWidth": 620,
+        "minHeight": 560,
+        "maximized": false,
+        "theme": "Dark",
         "resizable": true,
         "center": true
       },
@@ -22,8 +26,8 @@
         "label": "overlay",
         "title": "Goftar HUD",
         "url": "overlay.html",
-        "width": 300,
-        "height": 64,
+        "width": 160,
+        "height": 80,
         "decorations": false,
         "transparent": true,
         "shadow": false,
