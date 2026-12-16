@@ -1,21 +1,56 @@
+@font-face {
+  font-family: "Vazirmatn";
+  src: url("../fonts/Vazirmatn.woff2") format("woff2-variations"),
+       url("../fonts/Vazirmatn.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
-  --bg-app: #0f1115;
-  --bg-card: #181c23;
-  --text-main: #f3f4f6;
-  --text-muted: #9ca3af;
-  --accent: #3b82f6;
-  --danger: #ef4444;
-  --radius: 12px;
-  --font-fa: "Vazirmatn", "Segoe UI", Tahoma, sans-serif;
+  --bg-frame: #000000;
+  --bg-obsidian: #141517;
+  --bg-sidebar: #000000;
+  --bg-surface: #18191c;
+  --bg-surface-hover: rgba(255, 255, 255, 0.05);
+  --bg-btn: #222429;
+  --bg-glass: rgba(28, 30, 35, 0.72);
+  --border-hairline: rgba(255, 255, 255, 0.075);
+  --border-glass: rgba(255, 255, 255, 0.13);
+  --text-main: #f1f3f6;
+  --text-title: #d4d7dd;
+  --text-muted: #8a94a6;
+  --text-dim: #737b8c;
+  --turquoise: #2dd4bf;
+  --turquoise-soft: rgba(45, 212, 191, 0.14);
+  --ice: #7dd3fc;
+  --danger: #f43f5e;
+  --amber: #ea580c;
+  --radius-card: 13px;
+  --radius-control: 9px;
+  --radius-modal: 20px;
+  --font-ui: "Vazirmatn", "Segoe UI", Tahoma, sans-serif;
 }
 
 *, *::before, *::after {
+  box-sizing: border-box;
   -webkit-user-select: none;
   user-select: none;
   -webkit-user-drag: none;
 }
 
-body {
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: var(--bg-frame);
+  color: var(--text-main);
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  line-height: 1.65;
   cursor: default;
 }
 

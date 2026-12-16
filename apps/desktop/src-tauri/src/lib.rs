@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU32, Ordering},
     Arc, Mutex,
 };
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -43,6 +43,8 @@ struct AppState {
     config: Mutex<GoftarConfig>,
     history: Mutex<Vec<HistoryItem>>,
     is_busy: AtomicBool,
+    meter_active: Arc<AtomicBool>,
+    meter_level: Arc<AtomicU32>,
     download_cancel: Mutex<Option<Arc<AtomicBool>>>,
 }
 
@@ -123,14 +125,22 @@ fn history_file_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 }
 
 fn load_config_from_disk(app: &tauri::AppHandle) -> GoftarConfig {
+    let hw = detect_hardware();
     if let Ok(path) = config_file_path(app) {
         if let Ok(raw) = std::fs::read_to_string(path) {
-            if let Ok(cfg) = serde_json::from_str::<GoftarConfig>(&raw) {
+            if let Ok(mut cfg) = serde_json::from_str::<GoftarConfig>(&raw) {
+                // اصلاح خودکار اگر config قبلی روی گرافیک مجتمع 0 مانده باشد ولی کارت مجزا در اندیس دیگری باشد
+                if cfg.gpu_device == 0
+                    && hw.recommended_gpu_index != 0
+                    && hw.gpus.first().is_some_and(|g| !g.is_discrete)
+                {
+                    cfg.gpu_device = hw.recommended_gpu_index;
+                    let _ = save_config_to_disk(app, &cfg);
+                }
                 return cfg;
             }
         }
     }
-    let hw = detect_hardware();
     GoftarConfig {
         gpu_device: hw.recommended_gpu_index,
         ..GoftarConfig::default()
@@ -184,7 +194,27 @@ fn append_history_item(app: &tauri::AppHandle, item: HistoryItem) {
 }
 
 #[cfg(windows)]
-fn strip_overlay_win11_border() {
+fn style_main_window_titlebar() {
+    use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
+    use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW;
+
+    let title: Vec<u16> = "گفتار | Goftar\0".encode_utf16().collect();
+    unsafe {
+        let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
+        if !hwnd.is_null() {
+            let dark: u32 = 1;
+            // مشکی خالص (#000000) برای یکدست شدن با سایدبار
+            let caption_color: u32 = 0x00000000;
+            let text_color: u32 = 0x00F5F3F1;
+            let _ = DwmSetWindowAttribute(hwnd, 20, &dark as *const u32 as *const _, 4);
+            let _ = DwmSetWindowAttribute(hwnd, 35, &caption_color as *const u32 as *const _, 4);
+            let _ = DwmSetWindowAttribute(hwnd, 36, &text_color as *const u32 as *const _, 4);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn make_overlay_circular_glass(_overlay: &tauri::WebviewWindow) {
     use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
     use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW;
 
@@ -194,29 +224,32 @@ fn strip_overlay_win11_border() {
         if !hwnd.is_null() {
             let no_round: u32 = 1;
             let no_border: u32 = 0xFFFFFFFE;
-            let _ = DwmSetWindowAttribute(
-                hwnd,
-                33,
-                &no_round as *const u32 as *const _,
-                std::mem::size_of::<u32>() as u32,
-            );
-            let _ = DwmSetWindowAttribute(
-                hwnd,
-                34,
-                &no_border as *const u32 as *const _,
-                std::mem::size_of::<u32>() as u32,
-            );
+            let no_backdrop: u32 = 1;
+            let _ = DwmSetWindowAttribute(hwnd, 33, &no_round as *const u32 as *const _, 4);
+            let _ = DwmSetWindowAttribute(hwnd, 34, &no_border as *const u32 as *const _, 4);
+            let _ = DwmSetWindowAttribute(hwnd, 38, &no_backdrop as *const u32 as *const _, 4);
         }
     }
 }
 
-fn position_overlay_bottom_center(overlay: &tauri::WebviewWindow) {
+fn position_overlay(app: &tauri::AppHandle, overlay: &tauri::WebviewWindow) {
+    let pos_mode = app
+        .state::<AppState>()
+        .config
+        .lock()
+        .map(|c| c.hud_position.clone())
+        .unwrap_or_else(|_| "bottom".to_string());
+
     if let Ok(Some(monitor)) = overlay.current_monitor() {
         let mon_pos = monitor.position();
         let mon_size = monitor.size();
         if let Ok(win_size) = overlay.outer_size() {
             let x = mon_pos.x + (mon_size.width as i32 - win_size.width as i32) / 2;
-            let y = mon_pos.y + mon_size.height as i32 - win_size.height as i32 - 72;
+            let y = if pos_mode == "top" {
+                mon_pos.y + 22
+            } else {
+                mon_pos.y + mon_size.height as i32 - win_size.height as i32 - 74
+            };
             let _ = overlay.set_position(PhysicalPosition::new(x, y));
         }
     }
@@ -229,15 +262,30 @@ fn emit_state(app: &tauri::AppHandle, state: DictationState) -> Result<(), Strin
                 let _ = overlay.hide();
                 hotkey_hook::set_recording_active(false);
             }
-            DictationState::Error(_) => {
+            DictationState::Cancelled => {
                 hotkey_hook::set_recording_active(false);
                 #[cfg(windows)]
-                strip_overlay_win11_border();
-                position_overlay_bottom_center(&overlay);
+                make_overlay_circular_glass(&overlay);
+                position_overlay(app, &overlay);
                 let _ = overlay.show();
                 let app_clone = app.clone();
                 std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_millis(2500));
+                    std::thread::sleep(std::time::Duration::from_millis(380));
+                    if let Some(ov) = app_clone.get_webview_window("overlay") {
+                        let _ = ov.hide();
+                    }
+                    let _ = app_clone.emit("dictation-state", DictationState::Idle);
+                });
+            }
+            DictationState::Error(_) => {
+                hotkey_hook::set_recording_active(false);
+                #[cfg(windows)]
+                make_overlay_circular_glass(&overlay);
+                position_overlay(app, &overlay);
+                let _ = overlay.show();
+                let app_clone = app.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(1200));
                     if let Some(ov) = app_clone.get_webview_window("overlay") {
                         let _ = ov.hide();
                     }
@@ -245,8 +293,8 @@ fn emit_state(app: &tauri::AppHandle, state: DictationState) -> Result<(), Strin
             }
             _ => {
                 #[cfg(windows)]
-                strip_overlay_win11_border();
-                position_overlay_bottom_center(&overlay);
+                make_overlay_circular_glass(&overlay);
+                position_overlay(app, &overlay);
                 let _ = overlay.show();
             }
         }
@@ -276,8 +324,24 @@ async fn get_or_load_transcriber(
     let model_path = find_model_path(app, model_name)
         .ok_or_else(|| format!("مدل {model_name} پیدا نشد؛ لطفاً از بخش مدل‌ها دانلود کنید."))?;
 
+    let hw = detect_hardware();
+    let is_integrated_amd = hw
+        .gpus
+        .iter()
+        .find(|g| g.index == gpu_device)
+        .is_some_and(|g| !g.is_discrete && g.name.to_lowercase().contains("amd"));
+
     let loaded_res = tauri::async_runtime::spawn_blocking(move || {
         run_with_large_stack(move || {
+            eprintln!(
+                "Loading Whisper model {:?} (use_gpu={}, gpu_device={})",
+                model_path, use_gpu, gpu_device
+            );
+            if use_gpu && is_integrated_amd {
+                unsafe {
+                    std::env::set_var("GGML_VK_DISABLE_COOPMAT", "1");
+                }
+            }
             match WhisperTranscriber::from_file_with_options(&model_path, use_gpu, gpu_device) {
                 Ok(t) => Ok(t),
                 Err(gpu_err) if use_gpu => {
@@ -313,12 +377,32 @@ async fn start_streaming_session(app: &tauri::AppHandle) -> Result<(), String> {
     }
 
     let engine = get_or_load_transcriber(app, &cfg.model_name, cfg.use_gpu, cfg.gpu_device).await?;
-    let session = StreamingSession::start(cfg.input_device, engine, None)?;
+    state.meter_level.store(0.0_f32.to_bits(), Ordering::Relaxed);
+    state.meter_active.store(true, Ordering::Relaxed);
+
+    let session = StreamingSession::start_with_meter(
+        cfg.input_device,
+        engine,
+        None,
+        Some(Arc::clone(&state.meter_level)),
+    )?;
 
     {
         let mut guard = state.session.lock().map_err(|_| "قفل سشن".to_string())?;
         *guard = Some(session);
     }
+
+    let meter_app = app.clone();
+    let meter_active = Arc::clone(&state.meter_active);
+    let meter_level = Arc::clone(&state.meter_level);
+    std::thread::spawn(move || {
+        while meter_active.load(Ordering::Relaxed) {
+            let lvl = f32::from_bits(meter_level.load(Ordering::Relaxed));
+            let _ = meter_app.emit("audio-level", lvl);
+            std::thread::sleep(std::time::Duration::from_millis(35));
+        }
+        let _ = meter_app.emit("audio-level", 0.0_f32);
+    });
 
     hotkey_hook::set_recording_active(true);
     emit_state(app, DictationState::Listening)?;
@@ -331,6 +415,7 @@ async fn run_stop_and_transcribe(
 ) -> Result<TranscriptionResult, String> {
     hotkey_hook::set_recording_active(false);
     let state = app.state::<AppState>();
+    state.meter_active.store(false, Ordering::Relaxed);
 
     let cfg = state
         .config
@@ -350,6 +435,11 @@ async fn run_stop_and_transcribe(
     let (raw_text, duration_ms) = tauri::async_runtime::spawn_blocking(move || session.stop())
         .await
         .map_err(|e| e.to_string())??;
+
+    // حداقل ۲۰۰ms مکث تا انیمیشن فیروزه‌ای جمع‌شدن به مرکز دیده شود
+    if duration_ms < 200 {
+        std::thread::sleep(std::time::Duration::from_millis((200 - duration_ms) as u64));
+    }
 
     let processed_text = process_persian_with_options(&raw_text, &cfg.persian_options());
     let clean_raw = strip_pause_markers(&raw_text);
@@ -391,11 +481,12 @@ fn handle_hook_action(app: tauri::AppHandle, action: HookAction) {
         let state = app.state::<AppState>();
         match action {
             HookAction::Cancel => {
+                state.meter_active.store(false, Ordering::Relaxed);
                 let session = state.session.lock().ok().and_then(|mut g| g.take());
                 if let Some(s) = session {
                     s.cancel();
                 }
-                let _ = emit_state(&app, DictationState::Idle);
+                let _ = emit_state(&app, DictationState::Cancelled);
                 let _ = app.emit("dictation-cancelled", ());
             }
             HookAction::Start => {
@@ -643,6 +734,39 @@ fn open_models_folder(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    if !url.starts_with("https://") {
+        return Err("آدرس نامعتبر است".to_string());
+    }
+    #[cfg(windows)]
+    std::process::Command::new("cmd")
+        .args(["/C", "start", "", &url])
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn persist_window_state_now(app: &tauri::AppHandle) {
+    let state = app.state::<AppState>();
+    let cfg_opt = state.config.lock().ok().map(|g| g.clone());
+    if let Some(cfg) = cfg_opt {
+        let _ = save_config_to_disk(app, &cfg);
+    }
+}
+
+#[tauri::command]
+fn restart_app(app: tauri::AppHandle) {
+    persist_window_state_now(&app);
+    app.restart();
+}
+
+#[tauri::command]
+fn quit_app(app: tauri::AppHandle) {
+    persist_window_state_now(&app);
+    app.exit(0);
+}
+
+#[tauri::command]
 fn check_model_ready(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<String, String> {
     let model_name = state
         .config
@@ -714,6 +838,8 @@ pub fn run() {
             config: Mutex::new(GoftarConfig::default()),
             history: Mutex::new(Vec::new()),
             is_busy: AtomicBool::new(false),
+            meter_active: Arc::new(AtomicBool::new(false)),
+            meter_level: Arc::new(AtomicU32::new(0)),
             download_cancel: Mutex::new(None),
         })
         .setup(|app| {
@@ -729,8 +855,22 @@ pub fn run() {
                 }
             }
 
-            #[cfg(windows)]
-            strip_overlay_win11_border();
+            if let Some(main_win) = app.get_webview_window("main") {
+                let w = loaded_cfg.window_width.max(620);
+                let h = loaded_cfg.window_height.max(560);
+                let _ = main_win.set_size(tauri::LogicalSize::new(w as f64, h as f64));
+                let _ = main_win.center();
+                if loaded_cfg.window_maximized {
+                    let _ = main_win.maximize();
+                }
+                #[cfg(windows)]
+                style_main_window_titlebar();
+            }
+
+            if let Some(overlay) = app.get_webview_window("overlay") {
+                #[cfg(windows)]
+                make_overlay_circular_glass(&overlay);
+            }
 
             let show_i = MenuItem::with_id(app, "show", "نمایش گفتار", true, None::<&str>)?;
             let quit_i = MenuItem::with_id(app, "quit", "خروج کامل", true, None::<&str>)?;
@@ -742,7 +882,10 @@ pub fn run() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => show_main_window(app),
-                    "quit" => app.exit(0),
+                    "quit" => {
+                        persist_window_state_now(app);
+                        app.exit(0);
+                    }
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
@@ -785,9 +928,36 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if window.label() == "main" {
-                if let WindowEvent::CloseRequested { api, .. } = event {
-                    let _ = window.hide();
-                    api.prevent_close();
+                match event {
+                    WindowEvent::Resized(_) => {
+                        let app = window.app_handle();
+                        let state = app.state::<AppState>();
+                        let is_max = window.is_maximized().unwrap_or(false);
+                        if let Ok(mut cfg) = state.config.lock() {
+                            cfg.window_maximized = is_max;
+                            if !is_max {
+                                if let Ok(phys) = window.inner_size() {
+                                    let scale = window.scale_factor().unwrap_or(1.0);
+                                    let lw = (phys.width as f64 / scale).round() as u32;
+                                    let lh = (phys.height as f64 / scale).round() as u32;
+                                    if lw >= 620 && lh >= 560 {
+                                        cfg.window_width = lw;
+                                        cfg.window_height = lh;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    WindowEvent::Focused(true) => {
+                        #[cfg(windows)]
+                        style_main_window_titlebar();
+                    }
+                    WindowEvent::CloseRequested { api, .. } => {
+                        persist_window_state_now(window.app_handle());
+                        let _ = window.hide();
+                        api.prevent_close();
+                    }
+                    _ => {}
                 }
             }
         })
@@ -809,6 +979,9 @@ pub fn run() {
             list_available_models,
             list_microphones,
             open_models_folder,
+            open_external_url,
+            restart_app,
+            quit_app,
             check_model_ready,
             preview_persian_processing,
             set_overlay_state,

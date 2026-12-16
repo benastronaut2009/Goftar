@@ -1,67 +1,162 @@
 <!doctype html>
-<html lang="fa" dir="rtl">
+<html lang="fa">
 <head>
   <meta charset="UTF-8" />
-  <link rel="stylesheet" href="css/tokens.css" />
   <style>
-    html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; font-family: var(--font-fa); }
-    .pill {
-      display: flex; align-items: center; justify-content: space-between; gap: 10px;
-      height: 46px; margin: 8px; padding: 0 16px;
-      background: rgba(20, 24, 31, 0.94); color: var(--text-main);
-      border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 999px;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-      font-size: 13px;
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: transparent;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      user-select: none;
+      -webkit-user-select: none;
     }
-    .left { display: flex; align-items: center; gap: 9px; }
-    .dot {
-      width: 10px; height: 10px; border-radius: 50%;
-      background: var(--danger); flex-shrink: 0;
+    .orb {
+      width: 46px;
+      height: 46px;
+      border-radius: 50%;
+      background: #1b1c1f;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-sizing: border-box;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transform: scale(1);
+      opacity: 1;
+      transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease;
     }
-    .dot.listening { animation: pulse 1.2s infinite ease-in-out; background: var(--danger); }
-    .dot.processing { background: var(--accent); animation: pulse 0.7s infinite ease-in-out; }
-    .dot.error { background: #f59e0b; animation: none; }
-    .hint {
-      font-size: 11px; color: var(--text-muted);
-      background: rgba(255, 255, 255, 0.07);
-      padding: 2px 8px; border-radius: 999px; white-space: nowrap;
+    .orb.pop-out {
+      transform: scale(1.26);
+      opacity: 0;
     }
-    @keyframes pulse {
-      0%, 100% { transform: scale(1); opacity: 1; }
-      50% { transform: scale(1.35); opacity: 0.6; }
+    canvas {
+      width: 44px;
+      height: 44px;
+      display: block;
+      border-radius: 50%;
     }
   </style>
 </head>
 <body>
-  <div class="pill">
-    <div class="left">
-      <span id="dot" class="dot listening"></span>
-      <span id="status-text">در حال شنیدن...</span>
-    </div>
-    <span id="esc-hint" class="hint">Esc لغو</span>
+  <div class="orb" id="orb">
+    <canvas id="hud-canvas" width="88" height="88"></canvas>
   </div>
   <script type="module">
     import { GoftarAPI } from "./js/api.js";
-    const statusText = document.getElementById("status-text");
-    const dot = document.getElementById("dot");
-    const escHint = document.getElementById("esc-hint");
+
+    const orb = document.getElementById("orb");
+    const canvas = document.getElementById("hud-canvas");
+    const ctx = canvas.getContext("2d");
+    const W = 88;
+    const H = 88;
+    const CX = W / 2;
+    const CY = H / 2;
+
+    let mode = "listening";
+    let targetLevel = 0;
+    let smoothLevel = 0;
+    let phase = 0;
+    let modeStart = performance.now();
+
+    GoftarAPI.onAudioLevel((lvl) => {
+      targetLevel = Math.max(0, Math.min(1, lvl || 0));
+    });
 
     GoftarAPI.onDictationState((state) => {
-      dot.className = "dot";
       if (state === "listening") {
-        dot.classList.add("listening");
-        statusText.textContent = "در حال شنیدن...";
-        escHint.style.display = "inline-block";
+        mode = "listening";
+        orb.classList.remove("pop-out");
+        modeStart = performance.now();
       } else if (state === "processing") {
-        dot.classList.add("processing");
-        statusText.textContent = "در حال تبدیل...";
-        escHint.style.display = "none";
-      } else if (state && typeof state === "object" && state.error) {
-        dot.classList.add("error");
-        statusText.textContent = state.error.slice(0, 38);
-        escHint.style.display = "none";
+        mode = "processing";
+        orb.classList.remove("pop-out");
+        modeStart = performance.now();
+      } else if (state === "cancelled") {
+        mode = "cancelled";
+        modeStart = performance.now();
+        setTimeout(() => orb.classList.add("pop-out"), 130);
+      } else if (state === "idle") {
+        orb.classList.remove("pop-out");
       }
     });
+
+    const GRID = 15;
+    const SPACING = 5.0;
+    const OFFSET = CX - ((GRID - 1) * SPACING) / 2;
+    const MAX_R = 36;
+
+    function render(now) {
+      ctx.clearRect(0, 0, W, H);
+      smoothLevel += (targetLevel - smoothLevel) * 0.30;
+      const elapsed = (now - modeStart) / 1000;
+      phase += 0.14 + smoothLevel * 0.18;
+
+      for (let row = 0; row < GRID; row++) {
+        for (let col = 0; col < GRID; col++) {
+          const x = OFFSET + col * SPACING;
+          const y = OFFSET + row * SPACING;
+          const dist = Math.hypot(x - CX, y - CY);
+          if (dist > MAX_R) continue;
+
+          const nx = (x - CX) / MAX_R;
+          const ny = (y - CY) / MAX_R;
+          const normDist = dist / MAX_R;
+          const edgeFade = Math.max(0.15, 1 - Math.abs(nx) * 0.72);
+
+          // در سکوت هم نقطه‌های ملایم و کم‌رنگ دیده می‌شوند
+          let alpha = 0.08 + (1 - normDist) * 0.08;
+          let radius = 1.3;
+          let r = 242, g = 246, b = 252;
+
+          if (mode === "listening") {
+            const amp = smoothLevel < 0.025 ? 0.0 : smoothLevel * 0.78 * (1 - Math.abs(nx) * 0.25);
+            const waveY = amp * Math.sin(nx * 5.2 - phase);
+            const dy = Math.abs(ny - waveY);
+
+            if (dy < 0.24) {
+              const lineGlow = 1 - dy / 0.24;
+              if (smoothLevel < 0.025) {
+                // خط افقی کم‌رنگ ولی کاملاً قابل مشاهده در سکوت
+                alpha = Math.max(alpha, lineGlow * 0.32 * edgeFade);
+              } else {
+                // موقع صحبت بسیار پررنگ‌تر و شارپ‌تر
+                const boost = Math.min(1, 0.55 + smoothLevel * 0.75);
+                alpha = Math.max(alpha, lineGlow * boost * Math.max(0.3, edgeFade));
+                radius = 1.45 + lineGlow * (0.4 + smoothLevel * 0.65);
+                r = 255; g = 255; b = 255;
+              }
+            }
+          } else if (mode === "processing") {
+            const t = Math.min(1, elapsed * 2.2);
+            const ringR = 1.0 - (t % 1);
+            const ringHit = Math.max(0, 1 - Math.abs(normDist - ringR) * 3.0);
+            alpha = 0.08 + ringHit * 0.42;
+            radius = 1.3 + ringHit * 0.45;
+            r = 45; g = 212; b = 191;
+          } else if (mode === "cancelled") {
+            const t = Math.min(1, elapsed / 0.26);
+            const burst = Math.max(0, 1 - Math.abs(normDist - t) * 2.6);
+            alpha = 0.10 + burst * 0.70;
+            radius = 1.3 + burst * 0.55;
+            r = 217; g = 119; b = 6;
+          }
+
+          ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(x, y, radius, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      requestAnimationFrame(render);
+    }
+
+    requestAnimationFrame(render);
   </script>
 </body>
 </html>
