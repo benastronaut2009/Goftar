@@ -19,6 +19,8 @@ export const GoftarAPI = {
   openModelsFolder: () => invoke("open_models_folder"),
   openExternal: (url) => invoke("open_external_url", { url }),
   openReleases: () => invoke("open_external_url", { url: "https://github.com/benastronaut2009/Goftar/releases" }),
+  checkForUpdates: () => invoke("check_for_updates"),
+  installUpdate: (downloadUrl) => invoke("download_and_install_update", { downloadUrl }),
   restartApp: () => invoke("restart_app"),
   quitApp: () => invoke("quit_app"),
   checkModelReady: () => invoke("check_model_ready"),
@@ -33,4 +35,6 @@ export const GoftarAPI = {
   onHistoryUpdated: (cb) => listen("history-updated", (e) => cb(e.payload)),
   onDictationCancelled: (cb) => listen("dictation-cancelled", () => cb()),
   onDownloadProgress: (cb) => listen("model-download-progress", (e) => cb(e.payload)),
+  onUpdateAvailable: (cb) => listen("update-available", (e) => cb(e.payload)),
+  onUpdateProgress: (cb) => listen("update-download-progress", (e) => cb(e.payload)),
 };

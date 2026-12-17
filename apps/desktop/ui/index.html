@@ -19,7 +19,7 @@
             </svg>
             <span data-i18n="whatsNew">تازه‌ها</span>
           </button>
-          <span class="ver-tag">v0.2.6-beta</span>
+          <span class="ver-tag">v0.2.7-beta</span>
         </div>
 
         <div class="footer-actions">
@@ -67,7 +67,7 @@
     </div>
   </div>
 
-  <!-- مودال انتخابگر عمومی Liquid Glass (برای میکروفون، کارت گرافیک، کلید، و...) -->
+  <!-- مودال انتخابگر عمومی Liquid Glass -->
   <div class="modal-backdrop" id="picker-modal">
     <div class="modal-glass">
       <div class="row-flex" style="justify-content:space-between; margin-bottom:12px;">
@@ -75,6 +75,39 @@
         <button class="icon-bare-btn" id="btn-picker-close" style="font-size:15px;">✕</button>
       </div>
       <div class="modal-list" id="picker-modal-list"></div>
+    </div>
+  </div>
+
+  <!-- مودال تعاملی تازه‌ها Liquid Glass -->
+  <div class="modal-backdrop" id="whatsnew-modal">
+    <div class="modal-glass" style="width:500px;">
+      <div class="row-flex" style="justify-content:space-between; margin-bottom:12px;">
+        <h4 style="margin:0; font-size:14px;" data-i18n="whatsNewTitle">تازه‌های گفتار</h4>
+        <button class="icon-bare-btn" id="btn-wn-close" style="font-size:15px;">✕</button>
+      </div>
+      <div class="modal-list" id="whatsnew-list"></div>
+      <div class="row-flex" style="justify-content:flex-end; margin-top:12px;">
+        <button class="glass-pill-btn" id="btn-wn-github" data-i18n="viewGithub">مشاهده در گیت‌هاب ↗</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- مودال آپدیت خودکار Liquid Glass -->
+  <div class="modal-backdrop" id="update-modal">
+    <div class="modal-glass" style="width:450px;">
+      <div class="row-flex" style="justify-content:space-between; margin-bottom:10px;">
+        <h4 style="margin:0; font-size:14px;" data-i18n="updateFoundTitle">نسخه جدید گفتار آماده است</h4>
+        <button class="icon-bare-btn" id="btn-upd-close" style="font-size:15px;">✕</button>
+      </div>
+      <div id="upd-body" class="setting-sub" style="white-space:pre-wrap; max-height:180px; overflow-y:auto; margin-bottom:12px;"></div>
+      <div id="upd-prog-box" style="display:none; margin-bottom:10px;">
+        <div id="upd-prog-txt" class="setting-sub" style="margin-bottom:4px;"></div>
+        <progress id="upd-prog-bar" max="100" value="0"></progress>
+      </div>
+      <div class="row-flex" style="justify-content:flex-end;">
+        <button class="glass-pill-btn" id="btn-upd-gh" data-i18n="viewGithub">مشاهده در گیت‌هاب ↗</button>
+        <button class="glass-pill-btn turquoise" id="btn-upd-install" data-i18n="installUpdate">دانلود و نصب آپدیت</button>
+      </div>
     </div>
   </div>
 
