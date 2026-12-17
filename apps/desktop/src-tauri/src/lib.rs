@@ -2,6 +2,7 @@ mod downloader;
 mod hardware;
 mod hotkey_hook;
 mod paste;
+mod updater;
 
 use arboard::Clipboard;
 use downloader::{catalog, download_model_sync, ModelCatalogItem};
@@ -29,12 +30,33 @@ use tauri::{
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 struct HistoryItem {
     id: u64,
     timestamp_ms: u64,
     text: String,
     raw_text: String,
     duration_ms: u128,
+    audio_duration_ms: u64,
+    model_name: String,
+    word_count: usize,
+    char_count: usize,
+}
+
+impl Default for HistoryItem {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            timestamp_ms: 0,
+            text: String::new(),
+            raw_text: String::new(),
+            duration_ms: 0,
+            audio_duration_ms: 0,
+            model_name: String::new(),
+            word_count: 0,
+            char_count: 0,
+        }
+    }
 }
 
 struct AppState {
@@ -432,9 +454,10 @@ async fn run_stop_and_transcribe(
 
     emit_state(app, DictationState::Processing)?;
 
-    let (raw_text, duration_ms) = tauri::async_runtime::spawn_blocking(move || session.stop())
-        .await
-        .map_err(|e| e.to_string())??;
+    let (raw_text, duration_ms, audio_duration_ms) =
+        tauri::async_runtime::spawn_blocking(move || session.stop())
+            .await
+            .map_err(|e| e.to_string())??;
 
     // حداقل ۲۰۰ms مکث تا انیمیشن فیروزه‌ای جمع‌شدن به مرکز دیده شود
     if duration_ms < 200 {
@@ -448,6 +471,8 @@ async fn run_stop_and_transcribe(
 
     if !processed_text.trim().is_empty() {
         let ts = now_millis();
+        let word_count = processed_text.split_whitespace().count();
+        let char_count = processed_text.chars().count();
         append_history_item(
             app,
             HistoryItem {
@@ -456,6 +481,10 @@ async fn run_stop_and_transcribe(
                 text: processed_text.clone(),
                 raw_text: clean_raw.clone(),
                 duration_ms,
+                audio_duration_ms,
+                model_name: cfg.model_name.clone(),
+                word_count,
+                char_count,
             },
         );
     }
@@ -767,6 +796,27 @@ fn quit_app(app: tauri::AppHandle) {
 }
 
 #[tauri::command]
+async fn check_for_updates() -> Result<updater::UpdateInfo, String> {
+    tauri::async_runtime::spawn_blocking(updater::fetch_latest_release)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn download_and_install_update(app: tauri::AppHandle, download_url: String) -> Result<(), String> {
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        updater::download_and_launch_installer(&app_clone, &download_url)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    persist_window_state_now(&app);
+    app.exit(0);
+    Ok(())
+}
+
+#[tauri::command]
 fn check_model_ready(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<String, String> {
     let model_name = state
         .config
@@ -914,6 +964,7 @@ pub fn run() {
             }
 
             let app_preload = app.handle().clone();
+            let auto_upd = loaded_cfg.auto_check_updates;
             tauri::async_runtime::spawn(async move {
                 let _ = get_or_load_transcriber(
                     &app_preload,
@@ -922,6 +973,14 @@ pub fn run() {
                     loaded_cfg.gpu_device,
                 )
                 .await;
+
+                if auto_upd {
+                    if let Ok(Ok(info)) = tauri::async_runtime::spawn_blocking(updater::fetch_latest_release).await {
+                        if info.has_update {
+                            let _ = app_preload.emit("update-available", info);
+                        }
+                    }
+                }
             });
 
             Ok(())
@@ -982,6 +1041,8 @@ pub fn run() {
             open_external_url,
             restart_app,
             quit_app,
+            check_for_updates,
+            download_and_install_update,
             check_model_ready,
             preview_persian_processing,
             set_overlay_state,

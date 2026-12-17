@@ -305,42 +305,85 @@
   width: 100%;
 }
 
-/* تاریخچه با خط جداکننده عمودی ۹۰ درجه دقیقاً هم‌تراز با خط هدر */
+/* تاریخچه با خط جداکننده عمودی ۹۰ درجه سراسری و اسکرول کاملاً مستقل روی لیست */
 .scroll-viewport.no-pad {
   padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.scroll-viewport.no-pad .page-wrap {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
 }
 
 .history-layout {
   display: flex;
   align-items: stretch;
   width: 100%;
-  min-height: 100%;
+  height: 100%;
+  overflow: hidden;
 }
 
 .history-col {
   width: 356px;
   min-width: 300px;
   max-width: 100%;
+  height: 100%;
   flex-shrink: 0;
-  padding: 16px 20px 28px;
+  display: flex;
+  flex-direction: column;
   border-inline-end: 1px solid var(--border-hairline);
+  overflow: hidden;
+}
+
+.history-toolbar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 16px 18px 12px;
+}
+
+.history-scroll {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding: 0 18px 24px;
+}
+
+.history-scroll.has-more-below {
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 14px), rgba(0, 0, 0, 0.25) calc(100% - 4px), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 14px), rgba(0, 0, 0, 0.25) calc(100% - 4px), transparent 100%);
+}
+
+.history-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+.history-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.history-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0);
+  border-radius: 99px;
+}
+.history-scroll.is-scrolling::-webkit-scrollbar-thumb,
+.history-scroll.edge-hover::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
 }
 
 .history-ornament-side {
   flex: 1;
-  min-height: 360px;
+  height: 100%;
+  overflow-y: auto;
   display: flex;
   align-items: center;
   justify-content: center;
   position: relative;
-  padding: 20px;
-}
-
-.history-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 12px;
+  padding: 24px;
 }
 
 .search-box {
@@ -832,4 +875,75 @@ progress {
   height: 6px;
   border-radius: 99px;
   accent-color: var(--turquoise);
+}
+/* کارت جزئیات تاریخچه و لیست خلاصه‌شده تاریخچه */
+.hist-list-item {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-hairline);
+  cursor: pointer;
+  transition: background 0.14s ease;
+}
+.hist-list-item:last-child {
+  border-bottom: none;
+}
+.hist-list-item:hover {
+  background: rgba(255, 255, 255, 0.035);
+}
+.hist-list-item.selected {
+  background: rgba(45, 212, 191, 0.08);
+}
+.hist-snippet {
+  font-size: 12px;
+  color: var(--text-main);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  line-height: 1.55;
+  margin-bottom: 6px;
+}
+.hist-detail-card {
+  width: 100%;
+  max-width: 500px;
+  position: relative;
+  z-index: 1;
+}
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.stat-box {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-hairline);
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+.stat-k {
+  font-size: 10.5px;
+  color: var(--text-dim);
+}
+.stat-v {
+  font-size: 12px;
+  color: var(--text-main);
+  font-weight: 500;
+  margin-top: 2px;
+  word-break: break-word;
+}
+.wn-release {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-hairline);
+  border-radius: 13px;
+  padding: 12px 14px;
+  margin-bottom: 10px;
+}
+.wn-feature-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 0;
+  font-size: 11.5px;
+  color: var(--text-title);
 }

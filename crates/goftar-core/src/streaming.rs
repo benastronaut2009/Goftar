@@ -11,7 +11,7 @@ use std::thread::{self, JoinHandle};
 pub struct StreamingSession {
     stop_flag: Arc<AtomicBool>,
     cancel_flag: Arc<AtomicBool>,
-    handle: Option<JoinHandle<Result<(String, u128), String>>>,
+    handle: Option<JoinHandle<Result<(String, u128, u64), String>>>,
 }
 
 fn has_speech_energy(pcm_16khz: &[f32]) -> bool {
@@ -78,7 +78,7 @@ impl StreamingSession {
         let handle = thread::Builder::new()
             .name("goftar-stream".into())
             .stack_size(8 * 1024 * 1024)
-            .spawn(move || -> Result<(String, u128), String> {
+            .spawn(move || -> Result<(String, u128, u64), String> {
                 let device = match open_input_device(device_name.as_deref()) {
                     Ok(d) => d,
                     Err(e) => {
@@ -140,9 +140,9 @@ impl StreamingSession {
 
                             if lowest_rms < 0.016 || avail >= max_chunk {
                                 let silence_ms = measure_silence_ms_around(&buf, best_pos, sample_rate);
-                                let sep = if silence_ms >= 700 {
+                                let sep = if silence_ms >= 750 {
                                     LONG_PAUSE_MARK
-                                } else if silence_ms >= 160 {
+                                } else if silence_ms >= 420 {
                                     SHORT_PAUSE_MARK
                                 } else {
                                     ' '
@@ -176,14 +176,15 @@ impl StreamingSession {
                 drop(stream);
 
                 if t_cancel.load(Ordering::Relaxed) {
-                    return Ok((String::new(), 0));
+                    return Ok((String::new(), 0, 0));
                 }
 
                 let tail_start = std::time::Instant::now();
-                let tail_raw = {
+                let (tail_raw, total_samples) = {
                     let buf = samples.lock().map_err(|_| "قفل بافر صوتی خراب شد".to_string())?;
-                    buf[cursor..].to_vec()
+                    (buf[cursor..].to_vec(), buf.len())
                 };
+                let audio_duration_ms = ((total_samples as f64 / sample_rate as f64) * 1000.0).round() as u64;
 
                 if !tail_raw.is_empty() {
                     let pcm = prepare_for_whisper(&tail_raw, sample_rate);
@@ -199,7 +200,7 @@ impl StreamingSession {
                 }
 
                 let tail_ms = tail_start.elapsed().as_millis();
-                Ok((combined, tail_ms))
+                Ok((combined, tail_ms, audio_duration_ms))
             })
             .map_err(|e| format!("خطا در ساخت ترد استریم: {e}"))?;
 
@@ -214,7 +215,7 @@ impl StreamingSession {
         }
     }
 
-    pub fn stop(mut self) -> Result<(String, u128), String> {
+    pub fn stop(mut self) -> Result<(String, u128, u64), String> {
         self.stop_flag.store(true, Ordering::Relaxed);
         let handle = self
             .handle
