@@ -17,6 +17,8 @@ let historySearch = "";
 let dlProgressState = null;
 let updateStatusText = "";
 let pendingUpdateInfo = null;
+let l4StatusBadge = "";
+let l4StatusOk = null;
 
 let customMods = { ctrl: false, alt: false, shift: false };
 let customMainKey = "";
@@ -31,6 +33,13 @@ const pickerList = document.getElementById("picker-modal-list");
 const whatsNewModal = document.getElementById("whatsnew-modal");
 const whatsNewList = document.getElementById("whatsnew-list");
 const updateModal = document.getElementById("update-modal");
+const noticeModal = document.getElementById("notice-modal");
+
+function showNotice(msg, title) {
+  document.getElementById("notice-title").textContent = title || t("noticeTitle");
+  document.getElementById("notice-body").textContent = String(msg);
+  noticeModal.classList.add("open");
+}
 
 const achaemenidSvg = encodeURIComponent(
   `<svg xmlns="http://www.w3.org/2000/svg" width="56" height="44" viewBox="0 0 56 44" fill="none" stroke="#ffffff" stroke-width="0.9"><path d="M0 22L14 8L28 22L14 36Z M28 22L42 8L56 22L42 36Z"/><path d="M14 14L22 22L14 30L6 22Z M42 14L50 22L42 30L34 22Z"/><circle cx="28" cy="22" r="2"/></svg>`
@@ -215,7 +224,7 @@ async function persistConfig() {
     renderNav();
     return true;
   } catch (e) {
-    alert(String(e));
+    showNotice(String(e));
     return false;
   }
 }
@@ -230,7 +239,7 @@ function syncCustomFromConfig() {
 
 function openUpdateModal(info) {
   pendingUpdateInfo = info;
-  document.getElementById("upd-body").textContent = `${info.current_version} -> ${info.latest_version}\n\n${info.notes || info.release_name}`;
+  document.getElementById("upd-body").textContent = `${info.current_version} → ${info.latest_version}\n\n${info.notes || info.release_name}`;
   document.getElementById("upd-prog-box").style.display = "none";
   const instBtn = document.getElementById("btn-upd-install");
   instBtn.style.display = info.download_url ? "inline-flex" : "none";
@@ -468,7 +477,7 @@ function renderGeneral() {
 
   const checkUpdRow = document.createElement("div");
   checkUpdRow.className = "setting-row";
-  checkUpdRow.innerHTML = `<div class="setting-meta"><span class="setting-label">GitHub Releases</span><span class="setting-sub">${updateStatusText || "v0.2.7-beta"}</span></div>`;
+  checkUpdRow.innerHTML = `<div class="setting-meta"><span class="setting-label">GitHub Releases</span><span class="setting-sub">${updateStatusText || "v0.3.1-beta"}</span></div>`;
   const checkUpdBtn = document.createElement("button");
   checkUpdBtn.className = "glass-pill-btn";
   checkUpdBtn.textContent = t("checkUpdateBtn");
@@ -530,7 +539,8 @@ function renderOutput() {
     <div class="panel">
       <div class="setting-row" style="gap:10px;">
         <span class="setting-sub" style="flex-shrink:0;">${t("tryLabel")}</span>
-        <input class="control-input" id="sandbox-in" style="flex:1;" value="سلام ویرگول صفر ممیز یک ممیز شش و میخواستم برم ولی" />
+        <input class="control-input" id="sandbox-in" style="flex:1;" value="سلام ویرگول ساعت ده نه اصلاً فراموشش کن ساعت یازده زابطه دو تا را روی ۹۰ دات جی اس ببین" />
+        <button class="glass-pill-btn turquoise" id="btn-test-l4">${t("l4TestBtn")}</button>
       </div>
       <div class="setting-row">
         <p class="selectable" id="sandbox-out" style="margin:0; color:var(--turquoise); white-space:pre-wrap;"></p>
@@ -546,13 +556,13 @@ function renderOutput() {
         await GoftarAPI.startRecording();
       } catch (e) {
         isRecording = false;
-        alert(String(e));
+        showNotice(String(e));
         renderPage();
       }
     } else {
       isRecording = false;
       renderPage();
-      await GoftarAPI.stopAndTranscribe().catch((e) => alert(String(e)));
+      await GoftarAPI.stopAndTranscribe().catch((e) => showNotice(String(e)));
     }
   };
   const cancelBtn = wrap.querySelector("#btn-live-cancel");
@@ -561,9 +571,36 @@ function renderOutput() {
   const rules = wrap.querySelector("#rules-panel");
   rules.appendChild(makeToggleRow(t("ruleAutoPunct"), t("ruleAutoPunctSub"), config.auto_punctuate ?? true, async (v) => { config.auto_punctuate = v; await persistConfig(); updateSandbox(); }));
   rules.appendChild(makeToggleRow(t("ruleSpokenPunct"), t("ruleSpokenPunctSub"), config.spoken_punctuation ?? true, async (v) => { config.spoken_punctuation = v; await persistConfig(); updateSandbox(); }));
+  rules.appendChild(makeToggleRow(t("ruleSelfCorrect"), t("ruleSelfCorrectSub"), config.self_correction ?? true, async (v) => { config.self_correction = v; await persistConfig(); updateSandbox(); }));
+  rules.appendChild(makeToggleRow(t("ruleSpell"), t("ruleSpellSub"), config.spell_check ?? true, async (v) => { config.spell_check = v; await persistConfig(); updateSandbox(); }));
   rules.appendChild(makeToggleRow(t("ruleZwnj"), t("ruleZwnjSub"), config.normalize_half_space, async (v) => { config.normalize_half_space = v; await persistConfig(); updateSandbox(); }));
   rules.appendChild(makeToggleRow(t("ruleNumbers"), t("ruleNumbersSub"), config.convert_numbers, async (v) => { config.convert_numbers = v; await persistConfig(); updateSandbox(); }));
   rules.appendChild(makeToggleRow(t("ruleTech"), t("ruleTechSub"), config.english_tech_terms, async (v) => { config.english_tech_terms = v; await persistConfig(); updateSandbox(); }));
+
+  const l4Modes = [
+    { value: "off", label: t("l4Off") },
+    { value: "cleanup", label: t("l4Cleanup") },
+    { value: "formal", label: t("l4Formal") },
+    { value: "pure_persian", label: t("l4PurePersian") },
+    { value: "developer", label: t("l4Dev") },
+    { value: "custom", label: t("l4Custom") },
+  ];
+  const curL4 = config.layer4_enabled ? (config.layer4_mode || "cleanup") : "off";
+  rules.appendChild(
+    makeModalRow(t("l4ModeLabel"), t("l4ModeSub"), (l4Modes.find((m) => m.value === curL4) || l4Modes[0]).label, "", () => {
+      openPickerModal(t("l4ModeLabel"), l4Modes, curL4, async (val) => {
+        if (val === "off") {
+          config.layer4_enabled = false;
+        } else {
+          config.layer4_enabled = true;
+          config.layer4_mode = val;
+        }
+        await persistConfig();
+        renderPage();
+      });
+    })
+  );
+
   rules.appendChild(makeToggleRow(t("rulePaste"), t("rulePasteSub"), config.auto_paste, async (v) => { config.auto_paste = v; await persistConfig(); }));
 
   const dictRows = wrap.querySelector("#dict-rows");
@@ -596,6 +633,15 @@ function renderOutput() {
     sbOut.textContent = await GoftarAPI.previewPersian(sbIn.value);
   }
   sbIn.oninput = updateSandbox;
+  wrap.querySelector("#btn-test-l4").onclick = async () => {
+    sbOut.textContent = t("processing");
+    try {
+      sbOut.textContent = await GoftarAPI.previewLayer4(sbIn.value);
+    } catch (e) {
+      showNotice(String(e));
+      updateSandbox();
+    }
+  };
   updateSandbox();
 
   return wrap;
@@ -604,7 +650,6 @@ function renderOutput() {
 function renderHistory() {
   const wrap = document.createElement("div");
   wrap.className = "history-layout";
-  wrap.style.height = "100%";
   wrap.innerHTML = `
     <div class="history-col">
       <div class="history-toolbar">
@@ -614,7 +659,7 @@ function renderHistory() {
         </div>
         ${historyItems.length ? `<button class="icon-bare-btn del-hover" id="btn-clear-hist" title="${t("clearAll")}">${ICONS.trash}</button>` : ""}
       </div>
-      <div class="history-scroll" id="hist-container"></div>
+      <div id="hist-container"></div>
     </div>
     <div class="history-ornament-side" id="hist-detail-side"></div>
   `;
@@ -625,28 +670,10 @@ function renderHistory() {
   const filtered = q ? historyItems.filter((i) => i.text.toLowerCase().includes(q)) : historyItems;
 
   if (selectedHistoryId && !filtered.some((i) => i.id === selectedHistoryId)) {
-    selectedHistoryId = null;
+    selectedHistoryId = filtered[0]?.id ?? null;
+  } else if (!selectedHistoryId && filtered.length) {
+    selectedHistoryId = filtered[0].id;
   }
-
-  let hScrollTimer = null;
-  const updateHistFade = () => {
-    const more = container.scrollTop + container.clientHeight < container.scrollHeight - 6;
-    container.classList.toggle("has-more-below", more);
-  };
-  container.addEventListener("scroll", () => {
-    container.classList.add("is-scrolling");
-    updateHistFade();
-    clearTimeout(hScrollTimer);
-    hScrollTimer = setTimeout(() => container.classList.remove("is-scrolling"), 700);
-  });
-  container.addEventListener("mousemove", (e) => {
-    const r = container.getBoundingClientRect();
-    const isRtl = document.documentElement.dir === "rtl";
-    const near = isRtl ? e.clientX - r.left < 20 : r.right - e.clientX < 20;
-    container.classList.toggle("edge-hover", near);
-  });
-  container.addEventListener("mouseleave", () => container.classList.remove("edge-hover"));
-  requestAnimationFrame(updateHistFade);
 
   if (!filtered.length) {
     container.innerHTML = `
@@ -663,7 +690,7 @@ function renderHistory() {
       const row = document.createElement("div");
       row.className = `hist-list-item ${item.id === selectedHistoryId ? "selected" : ""}`;
       row.onclick = () => {
-        selectedHistoryId = selectedHistoryId === item.id ? null : item.id;
+        selectedHistoryId = item.id;
         showRawInDetail = false;
         renderPage();
       };
@@ -764,14 +791,7 @@ function renderHistory() {
         renderPage();
       };
     } else {
-      detailSide.innerHTML = `
-        ${ICONS.shamsehWatermark}
-        <div class="empty-card-glass" style="padding:22px 26px; max-width:320px;">
-          <div style="margin-bottom:8px;">${ICONS.archHero}</div>
-          <div style="font-size:13px; font-weight:600; margin-bottom:5px;">${t("histSelectTitle")}</div>
-          <div class="setting-sub" style="line-height:1.7;">${t("histSelectHint")}</div>
-        </div>
-      `;
+      detailSide.innerHTML = `${ICONS.shamsehWatermark}<div class="setting-sub">${t("histSelectHint")}</div>`;
     }
   }
 
@@ -838,24 +858,175 @@ function renderLabs() {
         <progress id="labs-dl-bar" max="100" value="${dlProgressState ? dlProgressState.percent : 0}"></progress>
       </div>
     </div>
-    <div class="panel">
-      <div class="panel-head"><span>${t("layer4Head")}</span></div>
-      <div class="setting-row">
-        <div class="setting-meta">
-          <span class="setting-label">${t("layer4Local")}</span>
-          <span class="setting-sub">${t("layer4LocalSub")}</span>
-        </div>
-        <span class="pill-soon">${t("soon")}</span>
-      </div>
-      <div class="setting-row">
-        <div class="setting-meta">
-          <span class="setting-label">${t("layer4Agents")}</span>
-          <span class="setting-sub">${t("layer4AgentsSub")}</span>
-        </div>
-        <span class="pill-soon">${t("soon")}</span>
-      </div>
-    </div>
+    <div class="section-bar"><span>${t("layer4Head")}</span><span class="side-hint">Ollama · Gemini · Grok</span></div>
+    <div class="panel" id="l4-config-panel"></div>
   `;
+
+  const l4Panel = wrap.querySelector("#l4-config-panel");
+  l4Panel.appendChild(
+    makeToggleRow(t("l4ModeLabel"), t("l4LocalSub"), config.layer4_enabled ?? false, async (val) => {
+      config.layer4_enabled = val;
+      await persistConfig();
+    })
+  );
+
+  const providers = [
+    { value: "ollama", label: t("l4Ollama"), endpoint: "http://127.0.0.1:11434/v1/chat/completions", model: "qwen2.5:1.5b" },
+    { value: "gemini", label: t("l4Gemini"), endpoint: "", model: "gemini-2.5-flash" },
+    { value: "openai_compat", label: t("l4OpenAiCompat"), endpoint: "https://api.x.ai/v1/chat/completions", model: "grok-3-mini" },
+  ];
+  const curProv = providers.find((p) => p.value === (config.layer4_provider || "ollama")) || providers[0];
+  l4Panel.appendChild(
+    makeModalRow(t("l4Provider"), "", curProv.label, "", () => {
+      openPickerModal(t("l4Provider"), providers, curProv.value, async (val) => {
+        const picked = providers.find((p) => p.value === val);
+        config.layer4_provider = val;
+        if (picked) {
+          config.layer4_endpoint = picked.endpoint;
+          config.layer4_model = picked.model;
+        }
+        l4StatusBadge = "";
+        l4StatusOk = null;
+        await persistConfig();
+        renderPage();
+      });
+    })
+  );
+
+  const modelRow = document.createElement("div");
+  modelRow.className = "setting-row";
+  modelRow.innerHTML = `<div class="setting-meta"><span class="setting-label">${t("l4Model")}</span></div>`;
+  const mControls = document.createElement("div");
+  mControls.className = "row-flex";
+  const mInput = document.createElement("input");
+  mInput.className = "control-input";
+  mInput.style.direction = "ltr";
+  mInput.value = config.layer4_model || "qwen2.5:1.5b";
+  mInput.onchange = async () => {
+    config.layer4_model = mInput.value.trim();
+    if (await persistConfig()) l4StatusBadge = t("l4Saved");
+    renderPage();
+  };
+  mControls.appendChild(mInput);
+
+  if ((config.layer4_provider || "ollama") === "ollama") {
+    const scanBtn = document.createElement("button");
+    scanBtn.className = "glass-pill-btn";
+    scanBtn.textContent = t("l4DetectOllama");
+    scanBtn.onclick = async () => {
+      try {
+        const found = await GoftarAPI.detectOllamaModels();
+        if (!found.length) {
+          showNotice("مدلی در Ollama پیدا نشد. مثلاً دستور ollama pull qwen2.5:1.5b را بزنید.");
+          return;
+        }
+        openPickerModal(
+          t("l4Model"),
+          found.map((n) => ({ value: n, label: n })),
+          config.layer4_model,
+          async (v) => {
+            config.layer4_model = v;
+            await persistConfig();
+            renderPage();
+          }
+        );
+      } catch (err) {
+        showNotice(String(err));
+      }
+    };
+    mControls.appendChild(scanBtn);
+  }
+  modelRow.appendChild(mControls);
+  l4Panel.appendChild(modelRow);
+
+  let epIn = null;
+  if ((config.layer4_provider || "ollama") !== "gemini") {
+    const epRow = document.createElement("div");
+    epRow.className = "setting-row";
+    epRow.innerHTML = `<div class="setting-meta"><span class="setting-label">${t("l4Endpoint")}</span></div>`;
+    epIn = document.createElement("input");
+    epIn.className = "control-input";
+    epIn.style.width = "260px";
+    epIn.style.direction = "ltr";
+    epIn.value = config.layer4_endpoint || "";
+    epIn.onchange = async () => {
+      config.layer4_endpoint = epIn.value.trim();
+      if (await persistConfig()) l4StatusBadge = t("l4Saved");
+      renderPage();
+    };
+    epRow.appendChild(epIn);
+    l4Panel.appendChild(epRow);
+  }
+
+  let keyIn = null;
+  if ((config.layer4_provider || "ollama") !== "ollama") {
+    const keyRow = document.createElement("div");
+    keyRow.className = "setting-row";
+    keyRow.innerHTML = `<div class="setting-meta"><span class="setting-label">${t("l4ApiKey")}</span></div>`;
+    keyIn = document.createElement("input");
+    keyIn.className = "control-input";
+    keyIn.type = "password";
+    keyIn.style.width = "260px";
+    keyIn.style.direction = "ltr";
+    keyIn.value = config.layer4_api_key || "";
+    keyIn.onchange = async () => {
+      config.layer4_api_key = keyIn.value.trim();
+      if (await persistConfig()) l4StatusBadge = t("l4Saved");
+      renderPage();
+    };
+    keyRow.appendChild(keyIn);
+    l4Panel.appendChild(keyRow);
+  }
+
+  const cpRow = document.createElement("div");
+  cpRow.className = "setting-row";
+  cpRow.style.flexDirection = "column";
+  cpRow.style.alignItems = "stretch";
+  cpRow.innerHTML = `<span class="setting-label" style="margin-bottom:6px;">${t("l4CustomPrompt")}</span>`;
+  const cpArea = document.createElement("textarea");
+  cpArea.className = "control-textarea";
+  cpArea.rows = 2;
+  cpArea.placeholder = t("l4CustomPromptPh");
+  cpArea.value = config.layer4_custom_prompt || "";
+  cpArea.onchange = async () => {
+    config.layer4_custom_prompt = cpArea.value;
+    if (await persistConfig()) l4StatusBadge = t("l4Saved");
+    renderPage();
+  };
+  cpRow.appendChild(cpArea);
+  l4Panel.appendChild(cpRow);
+
+  const testRow = document.createElement("div");
+  testRow.className = "setting-row";
+  const statusColor = l4StatusOk === true ? "var(--turquoise)" : l4StatusOk === false ? "var(--danger)" : "var(--text-dim)";
+  const statusText = l4StatusBadge || (config.layer4_api_key ? t("l4Saved") : "");
+  testRow.innerHTML = `<span class="setting-sub" style="color:${statusColor};">${statusText}</span>`;
+  const testBtn = document.createElement("button");
+  testBtn.className = "glass-pill-btn turquoise";
+  testBtn.textContent = t("l4SaveAndTest");
+  testBtn.onclick = async () => {
+    config.layer4_model = mInput.value.trim();
+    config.layer4_custom_prompt = cpArea.value;
+    if (epIn) config.layer4_endpoint = epIn.value.trim();
+    if (keyIn) config.layer4_api_key = keyIn.value.trim();
+    await persistConfig();
+    l4StatusOk = null;
+    l4StatusBadge = t("l4Testing");
+    renderPage();
+    try {
+      const res = await GoftarAPI.testLayer4Connection();
+      l4StatusOk = res.ok;
+      l4StatusBadge = res.ok ? `${t("l4Connected")} (${res.latency_ms} ms)` : res.message;
+      if (!res.ok) showNotice(res.message);
+    } catch (err) {
+      l4StatusOk = false;
+      l4StatusBadge = String(err);
+      showNotice(String(err));
+    }
+    renderPage();
+  };
+  testRow.appendChild(testBtn);
+  l4Panel.appendChild(testRow);
 
   const catEl = wrap.querySelector("#labs-catalog");
   catalog.forEach((item) => {
@@ -866,7 +1037,7 @@ function renderLabs() {
     row.innerHTML = `
       <div class="setting-meta">
         <span class="setting-label">${item.title} ${isRec ? `<span class="ver-tag" style="margin-inline-start:6px;">${t("recommended")}</span>` : ""}</span>
-        <span class="setting-sub">${item.size_label} · ${item.wer_label}</span>
+        <span class="setting-sub">${item.size_label} · ${item.wer_label} · ${item.license_label || "MIT"}</span>
       </div>
     `;
     const btn = document.createElement("button");
@@ -919,8 +1090,44 @@ function openWhatsNewModal() {
   const isEn = config?.ui_language === "en";
   const releases = [
     {
+      ver: "v0.3.1-beta",
+      date: isEn ? "Dec 21, 2026" : "۳۰ آذر ۱۴۰۵",
+      features: [
+        {
+          text: isEn ? "Layer 4 API connection tester & instant save indicator" : "تست زنده اتصال API و نشانگر ذخیره شدن تنظیمات در لایه ۴",
+          tab: "labs",
+          cta: isEn ? "Test in Labs" : "تست در آزمایشگاه",
+        },
+        {
+          text: isEn ? "Updated bold geometric Goftar icon for crisp taskbar visibility" : "لوگوی به‌روزشده با خطوط ضخیم‌تر برای خوانایی بهتر در تسک‌بار",
+          tab: null,
+        },
+      ],
+    },
+    {
+      ver: "v0.3.0-beta",
+      date: isEn ? "Dec 20, 2026" : "۲۹ آذر ۱۴۰۵",
+      features: [
+        {
+          text: isEn ? "Layer 4 AI Rewriter (Local Ollama, Gemini, Grok + 5 writing modes)" : "لایه ۴ هوش مصنوعی (Ollama محلی، Gemini، Grok و ۵ سبک نوشتار)",
+          tab: "labs",
+          cta: isEn ? "Configure AI" : "تنظیم هوش مصنوعی",
+        },
+        {
+          text: isEn ? "NVIDIA FastConformer (132 MB ONNX) & Givia V3-Turbo models" : "اضافه شدن مدل‌های سریع NVIDIA FastConformer و Givia V3-Turbo",
+          tab: "labs",
+          cta: isEn ? "Open Models" : "مشاهده مدل‌ها",
+        },
+        {
+          text: isEn ? "Layer 3 Persian orthography, mid-sentence self-correction & Liquid Glass notices" : "لایه ۳ املای فارسی، حذف عبارت‌های فراموشش کن و پیام‌های Liquid Glass",
+          tab: "output",
+          cta: isEn ? "Open Output" : "تست در خروجی",
+        },
+      ],
+    },
+    {
       ver: "v0.2.7-beta",
-      date: isEn ? "Dec 17, 2026" : "۲۶ آذر ۱۴۰۵",
+      date: isEn ? "Dec 18, 2026" : "۲۷ آذر ۱۴۰۵",
       features: [
         {
           text: isEn ? "Rich History inspector panel (audio length, model, word count & raw text)" : "پنل جزئیات کامل تاریخچه (مدل، مدت صدا، تعداد کلمات و متن خام)",
@@ -931,37 +1138,6 @@ function openWhatsNewModal() {
           text: isEn ? "Automatic GitHub Release updater with settings toggle" : "آپدیت خودکار از گیت‌هاب با کلید کنترل در تنظیمات عمومی",
           tab: "general",
           cta: isEn ? "Open General" : "برو به عمومی",
-        },
-        {
-          text: isEn ? "Interactive What's New dialog with direct feature shortcuts" : "پنجره تعاملی تازه‌ها با دسترسی مستقیم به هر قابلیت",
-          tab: null,
-        },
-      ],
-    },
-    {
-      ver: "v0.2.6-beta",
-      date: isEn ? "Dec 16, 2026" : "۲۵ آذر ۱۴۰۵",
-      features: [
-        {
-          text: isEn ? "Liquid Glass UI overhaul, Iranian icons & Circular Dot-Matrix HUD" : "رابط کاربری Liquid Glass با آیکون‌های ایرانی و HUD دایره‌ای ماتریس‌نقطه‌ای",
-          tab: "output",
-          cta: isEn ? "Try Output" : "تست در خروجی",
-        },
-        {
-          text: isEn ? "True Vulkan GPU device enumeration (auto-picks RTX over iGPU)" : "تشخیص دقیق کارت‌های گرافیک Vulkan (انتخاب خودکار RTX)",
-          tab: "labs",
-          cta: isEn ? "Open Labs" : "باز کردن آزمایشگاه",
-        },
-      ],
-    },
-    {
-      ver: "v0.1.6-beta",
-      date: isEn ? "Dec 15, 2026" : "۲۴ آذر ۱۴۰۵",
-      features: [
-        {
-          text: isEn ? "Decimals, math expressions & joined ZWNJ half-spaces" : "پشتیبانی از اعداد اعشاری/ریاضی و نیم‌فاصله کلمات چسبیده",
-          tab: "output",
-          cta: isEn ? "Open Sandbox" : "آزمایشگاه فارسی",
         },
       ],
     },
@@ -1056,6 +1232,9 @@ document.getElementById("link-gemini").onclick = () => GoftarAPI.openExternal("h
 document.getElementById("btn-restart").onclick = () => GoftarAPI.restartApp();
 document.getElementById("btn-quit").onclick = () => GoftarAPI.quitApp();
 
+document.getElementById("btn-notice-ok").onclick = () => noticeModal.classList.remove("open");
+noticeModal.onclick = (e) => { if (e.target === noticeModal) noticeModal.classList.remove("open"); };
+
 document.getElementById("btn-modal-cancel").onclick = () => dictModal.classList.remove("open");
 document.getElementById("btn-modal-save").onclick = async () => {
   const from = document.getElementById("modal-from").value.trim();
@@ -1076,6 +1255,7 @@ window.addEventListener("keydown", (e) => {
     pickerModal.classList.remove("open");
     whatsNewModal.classList.remove("open");
     updateModal.classList.remove("open");
+    noticeModal.classList.remove("open");
     closeAllPopovers();
   }
 });

@@ -199,14 +199,14 @@ pub fn apply_auto_punctuation(input_with_markers: &str) -> String {
             }
         } else {
             current_clause.push(ch);
-            let next_is_digit = chars
+            let next_is_alnum_inline = chars
                 .get(idx + 1)
-                .is_some_and(|c| c.is_ascii_digit() || ('۰'..='۹').contains(c));
-            let prev_is_digit = idx > 0
-                && (chars[idx - 1].is_ascii_digit() || ('۰'..='۹').contains(&chars[idx - 1]));
-            let is_decimal_dot = ch == '.' && (prev_is_digit && next_is_digit);
+                .is_some_and(|c| c.is_ascii_alphanumeric() || ('۰'..='۹').contains(c));
+            let prev_is_alnum_inline = idx > 0
+                && (chars[idx - 1].is_ascii_alphanumeric() || ('۰'..='۹').contains(&chars[idx - 1]));
+            let is_inline_dot = ch == '.' && (prev_is_alnum_inline && next_is_alnum_inline);
 
-            if !is_decimal_dot && matches!(ch, '.' | '؟' | '!' | '؛') {
+            if !is_inline_dot && matches!(ch, '.' | '؟' | '!' | '؛') {
                 let t = current_clause.trim().to_string();
                 if !out.is_empty() && !out.ends_with('\n') && !out.ends_with(' ') {
                     out.push(' ');

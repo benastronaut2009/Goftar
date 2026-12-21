@@ -1,6 +1,6 @@
 use crate::audio::{build_mono_stream_with_meter, open_input_device, prepare_for_whisper};
 use crate::persian::auto_punct::{LONG_PAUSE_MARK, SHORT_PAUSE_MARK};
-use crate::stt::{Transcriber, WhisperTranscriber};
+use crate::stt::Transcriber;
 use cpal::traits::StreamTrait;
 use std::sync::{
     atomic::{AtomicBool, AtomicU32, Ordering},
@@ -56,7 +56,7 @@ fn measure_silence_ms_around(buf: &[f32], pos: usize, sample_rate: u32) -> u32 {
 impl StreamingSession {
     pub fn start(
         device_name: Option<String>,
-        engine: Arc<WhisperTranscriber>,
+        engine: Arc<dyn Transcriber>,
         prompt_hint: Option<String>,
     ) -> Result<Self, String> {
         Self::start_with_meter(device_name, engine, prompt_hint, None)
@@ -64,7 +64,7 @@ impl StreamingSession {
 
     pub fn start_with_meter(
         device_name: Option<String>,
-        engine: Arc<WhisperTranscriber>,
+        engine: Arc<dyn Transcriber>,
         prompt_hint: Option<String>,
         level_bits: Option<Arc<AtomicU32>>,
     ) -> Result<Self, String> {

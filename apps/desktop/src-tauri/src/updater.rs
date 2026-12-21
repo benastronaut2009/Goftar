@@ -3,7 +3,7 @@ use std::fs::File;
 use std::io::{Read, Write};
 use tauri::Emitter;
 
-pub const CURRENT_VERSION: &str = "0.2.7-beta";
+pub const CURRENT_VERSION: &str = "0.3.1-beta";
 const RELEASES_API: &str = "https://api.github.com/repos/benastronaut2009/Goftar/releases?per_page=8";
 
 #[derive(Deserialize)]

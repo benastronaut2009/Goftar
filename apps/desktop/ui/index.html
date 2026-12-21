@@ -19,7 +19,7 @@
             </svg>
             <span data-i18n="whatsNew">تازه‌ها</span>
           </button>
-          <span class="ver-tag">v0.2.7-beta</span>
+          <span class="ver-tag">v0.3.1-beta</span>
         </div>
 
         <div class="footer-actions">
@@ -107,6 +107,17 @@
       <div class="row-flex" style="justify-content:flex-end;">
         <button class="glass-pill-btn" id="btn-upd-gh" data-i18n="viewGithub">مشاهده در گیت‌هاب ↗</button>
         <button class="glass-pill-btn turquoise" id="btn-upd-install" data-i18n="installUpdate">دانلود و نصب آپدیت</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- مودال پیام داخلی Liquid Glass به جای alert مرورگر -->
+  <div class="modal-backdrop" id="notice-modal">
+    <div class="modal-glass" style="width:390px;">
+      <h4 id="notice-title" style="margin:0 0 8px; font-size:13.5px;">پیام سیستم</h4>
+      <div id="notice-body" class="setting-sub" style="white-space:pre-wrap; line-height:1.7; margin-bottom:14px; color:var(--text-main);"></div>
+      <div class="row-flex" style="justify-content:flex-end;">
+        <button class="glass-pill-btn turquoise" id="btn-notice-ok" data-i18n="noticeOk">متوجه شدم</button>
       </div>
     </div>
   </div>

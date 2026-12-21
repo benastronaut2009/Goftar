@@ -1,8 +1,10 @@
+use crate::persian::auto_punct::{LONG_PAUSE_MARK, SHORT_PAUSE_MARK};
 use std::path::Path;
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
 pub trait Transcriber: Send + Sync {
     fn transcribe(&self, audio_pcm_16khz: &[f32], prompt_hint: Option<&str>) -> Result<String, String>;
+    fn transcribe_chunk(&self, chunk: &[f32], prompt_hint: Option<&str>) -> Result<String, String>;
 }
 
 pub struct WhisperTranscriber {
@@ -35,7 +37,7 @@ impl WhisperTranscriber {
         Ok(Self { ctx })
     }
 
-    pub fn transcribe_chunk(
+    fn run_single_whisper(
         &self,
         chunk: &[f32],
         prompt_hint: Option<&str>,
@@ -81,7 +83,70 @@ impl WhisperTranscriber {
     }
 }
 
-fn split_on_pauses(samples: &[f32]) -> Vec<&[f32]> {
+pub fn split_pcm_by_real_pauses(samples: &[f32]) -> Vec<(&[f32], char)> {
+    const WIN: usize = 320;
+    const SILENCE_RMS: f32 = 0.012;
+    const MIN_SPEECH_FRAMES: usize = 35;
+    const MIN_SHORT_PAUSE_FRAMES: usize = 9;
+    const LONG_PAUSE_FRAMES: usize = 33;
+
+    if samples.len() < WIN * (MIN_SPEECH_FRAMES * 2 + MIN_SHORT_PAUSE_FRAMES) {
+        return vec![(samples, ' ')];
+    }
+
+    let total_frames = samples.len() / WIN;
+    let is_silent: Vec<bool> = (0..total_frames)
+        .map(|f| {
+            let slice = &samples[f * WIN..(f + 1) * WIN];
+            let energy: f32 = slice.iter().map(|s| s * s).sum();
+            (energy / WIN as f32).sqrt() < SILENCE_RMS
+        })
+        .collect();
+
+    let mut result = Vec::new();
+    let mut start_frame = 0usize;
+    let mut f = 0usize;
+
+    while f < total_frames {
+        if is_silent[f] {
+            let gap_start = f;
+            while f < total_frames && is_silent[f] {
+                f += 1;
+            }
+            let gap_len = f - gap_start;
+            let speech_before = gap_start.saturating_sub(start_frame);
+            let speech_after = total_frames.saturating_sub(f);
+
+            if gap_len >= MIN_SHORT_PAUSE_FRAMES
+                && speech_before >= MIN_SPEECH_FRAMES
+                && speech_after >= MIN_SPEECH_FRAMES
+            {
+                let cut_frame = gap_start + gap_len / 2;
+                let sep = if gap_len >= LONG_PAUSE_FRAMES {
+                    LONG_PAUSE_MARK
+                } else {
+                    SHORT_PAUSE_MARK
+                };
+                result.push((&samples[start_frame * WIN..cut_frame * WIN], sep));
+                start_frame = cut_frame;
+            }
+        } else {
+            f += 1;
+        }
+    }
+
+    if start_frame * WIN < samples.len() {
+        result.push((&samples[start_frame * WIN..], ' '));
+    }
+
+    if result.is_empty() {
+        vec![(samples, ' ')]
+    } else {
+        result
+    }
+}
+
+pub fn split_on_pauses(samples: &[f32]) -> Vec<&[f32]> {
     const SR: usize = 16_000;
     const MAX_CHUNK: usize = 12 * SR;
     const MIN_SPLIT: usize = 5 * SR;
@@ -123,17 +188,42 @@ fn split_on_pauses(samples: &[f32]) -> Vec<&[f32]> {
 }
 
 impl Transcriber for WhisperTranscriber {
+    fn transcribe_chunk(
+        &self,
+        chunk: &[f32],
+        prompt_hint: Option<&str>,
+    ) -> Result<String, String> {
+        let sub_chunks = split_pcm_by_real_pauses(chunk);
+        let mut out = String::new();
+        let mut pending_sep = ' ';
+
+        for (sub, sep_after) in sub_chunks {
+            let text = self.run_single_whisper(sub, prompt_hint)?;
+            if !text.is_empty() {
+                if !out.is_empty() {
+                    out.push(pending_sep);
+                }
+                out.push_str(&text);
+                pending_sep = sep_after;
+            }
+        }
+        Ok(out)
+    }
+
     fn transcribe(&self, audio_pcm_16khz: &[f32], prompt_hint: Option<&str>) -> Result<String, String> {
         let chunks = split_on_pauses(audio_pcm_16khz);
-        let mut parts = Vec::with_capacity(chunks.len());
+        let mut out = String::new();
 
         for chunk in chunks {
             let text = self.transcribe_chunk(chunk, prompt_hint)?;
             if !text.is_empty() {
-                parts.push(text);
+                if !out.is_empty() {
+                    out.push(SHORT_PAUSE_MARK);
+                }
+                out.push_str(&text);
             }
         }
 
-        Ok(parts.join(" "))
+        Ok(out)
     }
 }

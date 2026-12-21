@@ -1,4 +1,5 @@
 pub mod audio;
+pub mod onnx_stt;
 pub mod persian;
 pub mod streaming;
 pub mod stt;
@@ -37,6 +38,15 @@ pub struct GoftarConfig {
     pub normalize_half_space: bool,
     pub spoken_punctuation: bool,
     pub auto_punctuate: bool,
+    pub spell_check: bool,
+    pub self_correction: bool,
+    pub layer4_enabled: bool,
+    pub layer4_provider: String,
+    pub layer4_endpoint: String,
+    pub layer4_api_key: String,
+    pub layer4_model: String,
+    pub layer4_mode: String,
+    pub layer4_custom_prompt: String,
     pub auto_paste: bool,
     pub auto_check_updates: bool,
     pub ui_language: String,
@@ -62,6 +72,15 @@ impl Default for GoftarConfig {
             normalize_half_space: true,
             spoken_punctuation: true,
             auto_punctuate: true,
+            spell_check: true,
+            self_correction: true,
+            layer4_enabled: false,
+            layer4_provider: "ollama".to_string(),
+            layer4_endpoint: "http://127.0.0.1:11434/v1/chat/completions".to_string(),
+            layer4_api_key: String::new(),
+            layer4_model: "qwen2.5:1.5b".to_string(),
+            layer4_mode: "cleanup".to_string(),
+            layer4_custom_prompt: String::new(),
             auto_paste: true,
             auto_check_updates: true,
             ui_language: "fa".to_string(),
@@ -86,6 +105,8 @@ impl GoftarConfig {
             normalize_half_space: self.normalize_half_space,
             spoken_punctuation: self.spoken_punctuation,
             auto_punctuate: self.auto_punctuate,
+            spell_check: self.spell_check,
+            self_correction: self.self_correction,
             custom_terms: self.custom_terms.clone(),
         }
     }

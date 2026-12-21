@@ -1,6 +1,7 @@
 mod downloader;
 mod hardware;
 mod hotkey_hook;
+mod layer4;
 mod paste;
 mod updater;
 
@@ -10,7 +11,7 @@ use goftar_core::{
     audio::list_input_devices,
     persian::{auto_punct::strip_pause_markers, process_persian_with_options},
     streaming::StreamingSession,
-    stt::WhisperTranscriber,
+    onnx_stt::OnnxFastConformerTranscriber, stt::{Transcriber, WhisperTranscriber},
     DictationState, GoftarConfig, HotkeyMode,
 };
 use hardware::{detect_hardware, SystemHardware};
@@ -61,7 +62,7 @@ impl Default for HistoryItem {
 
 struct AppState {
     session: Mutex<Option<StreamingSession>>,
-    transcriber: Mutex<Option<(String, bool, i32, Arc<WhisperTranscriber>)>>,
+    transcriber: Mutex<Option<(String, bool, i32, Arc<dyn Transcriber>)>>,
     config: Mutex<GoftarConfig>,
     history: Mutex<Vec<HistoryItem>>,
     is_busy: AtomicBool,
@@ -329,7 +330,7 @@ async fn get_or_load_transcriber(
     model_name: &str,
     use_gpu: bool,
     gpu_device: i32,
-) -> Result<Arc<WhisperTranscriber>, String> {
+) -> Result<Arc<dyn Transcriber>, String> {
     let state = app.state::<AppState>();
     {
         let guard = state
@@ -353,8 +354,15 @@ async fn get_or_load_transcriber(
         .find(|g| g.index == gpu_device)
         .is_some_and(|g| !g.is_discrete && g.name.to_lowercase().contains("amd"));
 
-    let loaded_res = tauri::async_runtime::spawn_blocking(move || {
-        run_with_large_stack(move || {
+    let is_onnx = model_name.ends_with(".onnx");
+    let loaded: Arc<dyn Transcriber> = tauri::async_runtime::spawn_blocking(move || {
+        run_with_large_stack(move || -> Result<Arc<dyn Transcriber>, String> {
+            if is_onnx {
+                let meta_path = model_path.with_file_name("fastconformer-fa-ctc.meta.json");
+                eprintln!("Loading ONNX FastConformer {:?} (meta {:?})", model_path, meta_path);
+                let onnx_eng = OnnxFastConformerTranscriber::from_files(&model_path, &meta_path)?;
+                return Ok(Arc::new(onnx_eng));
+            }
             eprintln!(
                 "Loading Whisper model {:?} (use_gpu={}, gpu_device={})",
                 model_path, use_gpu, gpu_device
@@ -365,10 +373,11 @@ async fn get_or_load_transcriber(
                 }
             }
             match WhisperTranscriber::from_file_with_options(&model_path, use_gpu, gpu_device) {
-                Ok(t) => Ok(t),
+                Ok(t) => Ok(Arc::new(t)),
                 Err(gpu_err) if use_gpu => {
                     eprintln!("GPU init failed ({gpu_err}), falling back to CPU...");
-                    WhisperTranscriber::from_file_with_options(&model_path, false, 0)
+                    let cpu_t = WhisperTranscriber::from_file_with_options(&model_path, false, 0)?;
+                    Ok(Arc::new(cpu_t))
                 }
                 Err(e) => Err(e),
             }
@@ -376,8 +385,6 @@ async fn get_or_load_transcriber(
     })
     .await
     .map_err(|e| e.to_string())??;
-
-    let loaded = Arc::new(loaded_res);
     let mut guard = state
         .transcriber
         .lock()
@@ -464,8 +471,21 @@ async fn run_stop_and_transcribe(
         std::thread::sleep(std::time::Duration::from_millis((200 - duration_ms) as u64));
     }
 
-    let processed_text = process_persian_with_options(&raw_text, &cfg.persian_options());
+    let mut processed_text = process_persian_with_options(&raw_text, &cfg.persian_options());
     let clean_raw = strip_pause_markers(&raw_text);
+
+    if cfg.layer4_enabled && !processed_text.trim().is_empty() {
+        let cfg_l4 = cfg.clone();
+        let txt_l4 = processed_text.clone();
+        if let Ok(Ok(rewritten)) =
+            tauri::async_runtime::spawn_blocking(move || layer4::rewrite_with_layer4(&cfg_l4, &txt_l4))
+                .await
+        {
+            if !rewritten.trim().is_empty() {
+                processed_text = rewritten;
+            }
+        }
+    }
 
     emit_state(app, DictationState::Idle)?;
 
@@ -732,7 +752,7 @@ fn list_available_models(app: tauri::AppHandle) -> Vec<String> {
         if let Ok(entries) = std::fs::read_dir(dir) {
             for entry in entries.flatten() {
                 let path = entry.path();
-                if path.extension().and_then(|e| e.to_str()) == Some("bin") {
+                let ext = path.extension().and_then(|e| e.to_str()); if ext == Some("bin") || ext == Some("onnx") {
                     if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
                         found.insert(name.to_string());
                     }
@@ -838,6 +858,38 @@ fn preview_persian_processing(state: State<'_, AppState>, text: String) -> Resul
         .map_err(|_| "خطا در قفل تنظیمات".to_string())?
         .clone();
     Ok(process_persian_with_options(&text, &cfg.persian_options()))
+}
+
+#[tauri::command]
+async fn preview_layer4(state: State<'_, AppState>, text: String) -> Result<String, String> {
+    let cfg = state
+        .config
+        .lock()
+        .map_err(|_| "خطا در قفل تنظیمات".to_string())?
+        .clone();
+    let base = process_persian_with_options(&text, &cfg.persian_options());
+    tauri::async_runtime::spawn_blocking(move || layer4::rewrite_with_layer4(&cfg, &base))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn detect_ollama_models() -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(layer4::list_local_ollama_models)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn test_layer4_connection(state: State<'_, AppState>) -> Result<layer4::ConnectionTestResult, String> {
+    let cfg = state
+        .config
+        .lock()
+        .map_err(|_| "خطا در قفل تنظیمات".to_string())?
+        .clone();
+    tauri::async_runtime::spawn_blocking(move || layer4::test_connection(&cfg))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1045,6 +1097,9 @@ pub fn run() {
             download_and_install_update,
             check_model_ready,
             preview_persian_processing,
+            preview_layer4,
+            detect_ollama_models,
+            test_layer4_connection,
             set_overlay_state,
             start_recording,
             cancel_recording,

@@ -1,10 +1,14 @@
 pub mod auto_punct;
 pub mod numbers;
+pub mod orthography;
+pub mod self_correct;
 pub mod punctuation;
 pub mod tech_terms;
 
 use auto_punct::{apply_auto_punctuation, strip_pause_markers};
 use numbers::convert_spoken_numbers;
+use orthography::apply_persian_orthography;
+use self_correct::apply_self_correction;
 use punctuation::apply_spoken_punctuation;
 use serde::{Deserialize, Serialize};
 use tech_terms::replace_tech_terms;
@@ -22,6 +26,8 @@ pub struct PersianOptions {
     pub normalize_half_space: bool,
     pub spoken_punctuation: bool,
     pub auto_punctuate: bool,
+    pub spell_check: bool,
+    pub self_correction: bool,
     pub custom_terms: Vec<CustomTerm>,
 }
 
@@ -33,6 +39,8 @@ impl Default for PersianOptions {
             normalize_half_space: true,
             spoken_punctuation: true,
             auto_punctuate: true,
+            spell_check: true,
+            self_correction: true,
             custom_terms: Vec::new(),
         }
     }
@@ -185,6 +193,19 @@ pub fn apply_half_spaces(tokens: &[String]) -> Vec<String> {
             }
         }
 
+        // قاعده ه + ای/ام/ات/اش/ایم/اید/اند (مثل: خانه ای -> خانه‌ای، دیده ام -> دیده‌ام)
+        if matches!(cur.as_str(), "ای" | "ام" | "ات" | "اش" | "ایم" | "اید" | "اند") {
+            if let Some(prev) = out.last_mut() {
+                let short_non_join = matches!(prev.as_str(), "به" | "که" | "نه" | "سه" | "ده" | "مه");
+                if !short_non_join && prev.ends_with('ه') && prev.chars().count() >= 3 {
+                    prev.push('\u{200C}');
+                    prev.push_str(cur);
+                    i += 1;
+                    continue;
+                }
+            }
+        }
+
         if let Some(fixed) = split_joined_mi_prefix(cur) {
             out.push(fixed);
         } else {
@@ -270,14 +291,11 @@ fn join_tokens(tokens: &[String]) -> String {
 
 pub fn process_persian_with_options(input: &str, opts: &PersianOptions) -> String {
     let normalized = normalize_chars(input);
+    let normalized = if opts.self_correction { apply_self_correction(&normalized) } else { normalized };
     let mut tokens = tokenize_preserving_punct(&normalized);
 
     if opts.spoken_punctuation {
         tokens = apply_spoken_punctuation(&tokens);
-    }
-
-    if opts.convert_numbers {
-        tokens = convert_spoken_numbers(&tokens);
     }
 
     let (custom_applied, locked) = apply_custom_terms(&tokens, &opts.custom_terms);
@@ -302,6 +320,14 @@ pub fn process_persian_with_options(input: &str, opts: &PersianOptions) -> Strin
         tokens = merged;
     } else {
         tokens = custom_applied;
+    }
+
+    if opts.convert_numbers {
+        tokens = convert_spoken_numbers(&tokens);
+    }
+
+    if opts.spell_check {
+        tokens = apply_persian_orthography(&tokens);
     }
 
     if opts.normalize_half_space {
@@ -332,6 +358,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn test_self_correction_phrase() {
+        let out = process_persian_text("سلام. فردا ساعت ده اصلاً فراموشش کن ساعت یازده میام", true);
+        assert_eq!(out, "سلام. ساعت ۱۱ میام");
+    }
+
+    #[test]
     fn test_real_sentence_with_numbers_and_tech() {
         let input = "سلام، این متن با نرم افزار گفتار درست شده یک دو سه چهار پنج برم داکر رو روی استارت کنه";
         let out = process_persian_text(input, true);
@@ -340,6 +372,8 @@ mod tests {
             "سلام، این متن با نرم‌افزار گفتار درست شده ۱ ۲ ۳ ۴ ۵ برم Docker رو restart کنه"
         );
     }
+
+    
 
     #[test]
     fn test_decimal_and_math_single_digits() {
@@ -350,9 +384,25 @@ mod tests {
     }
 
     #[test]
+    fn test_layer3_orthography_tanvin_homophones_and_he_ye() {
+        assert_eq!(
+            process_persian_text("حتما زابطه را در خانه ای که دیده ام بزار", true),
+            "حتماً ضابطه را در خانه‌ای که دیده‌ام بذار"
+        );
+        assert_eq!(
+            process_persian_text("نمیزاره گزارش را انجام بدم", true),
+            "نمی‌ذاره گزارش را انجام بدم"
+        );
+        assert_eq!(
+            process_persian_text("نود جی اس خوبه", true),
+            "Node.js خوبه"
+        );
+    }
+
+    #[test]
     fn test_joined_mi_and_nemi_half_space() {
         let out = process_persian_text("نمیزاره و مینویسه ولی میوه و میدان خرابه", true);
-        assert_eq!(out, "نمی‌زاره و می‌نویسه ولی میوه و میدان خرابه");
+        assert_eq!(out, "نمی‌ذاره و می‌نویسه ولی میوه و میدان خرابه");
     }
 
     #[test]
