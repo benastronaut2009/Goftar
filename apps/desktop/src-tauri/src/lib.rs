@@ -1,3 +1,4 @@
+mod audio_fx;
 mod downloader;
 mod hardware;
 mod hotkey_hook;
@@ -71,6 +72,7 @@ struct AppState {
     meter_level: Arc<AtomicU32>,
     download_cancel: Mutex<Option<Arc<AtomicBool>>>,
     llama: Arc<llama_runner::LlamaProcess>,
+    audio_restore: Mutex<Option<audio_fx::AudioRestoreState>>,
 }
 
 #[derive(Clone, Serialize)]
@@ -201,16 +203,46 @@ fn save_history_to_disk(app: &tauri::AppHandle, items: &[HistoryItem]) -> Result
     std::fs::write(path, json).map_err(|e| e.to_string())
 }
 
+fn prune_history_vec(items: &mut Vec<HistoryItem>, retention: &str) -> bool {
+    let before = items.len();
+    match retention {
+        "off" => items.clear(),
+        "24h" => {
+            let cutoff = now_millis().saturating_sub(24 * 3600 * 1000);
+            items.retain(|i| i.timestamp_ms >= cutoff);
+        }
+        "7d" => {
+            let cutoff = now_millis().saturating_sub(7 * 24 * 3600 * 1000);
+            items.retain(|i| i.timestamp_ms >= cutoff);
+        }
+        "30d" => {
+            let cutoff = now_millis().saturating_sub(30 * 24 * 3600 * 1000);
+            items.retain(|i| i.timestamp_ms >= cutoff);
+        }
+        _ => {}
+    }
+    items.len() != before
+}
+
 fn append_history_item(app: &tauri::AppHandle, item: HistoryItem) {
     let state = app.state::<AppState>();
+    let retention = state
+        .config
+        .lock()
+        .map(|c| c.history_retention.clone())
+        .unwrap_or_else(|_| "30d".to_string());
+    if retention == "off" {
+        return;
+    }
     let updated = {
         let mut guard = match state.history.lock() {
             Ok(g) => g,
             Err(_) => return,
         };
         guard.insert(0, item);
-        if guard.len() > 50 {
-            guard.truncate(50);
+        prune_history_vec(&mut guard, &retention);
+        if guard.len() > 100 {
+            guard.truncate(100);
         }
         guard.clone()
     };
@@ -403,20 +435,40 @@ async fn start_streaming_session(app: &tauri::AppHandle) -> Result<(), String> {
         .map_err(|_| "خطا در خواندن تنظیمات".to_string())?
         .clone();
 
+    if !cfg.mic_enabled {
+        return Err("میکروفون به صورت دستی خاموش شده است".to_string());
+    }
+
     if state.session.lock().map_err(|_| "قفل سشن".to_string())?.is_some() {
         return Err("ضبط در حال انجام است".to_string());
     }
 
     let engine = get_or_load_transcriber(app, &cfg.model_name, cfg.use_gpu, cfg.gpu_device).await?;
+    audio_fx::play_cue(true, cfg.sound_preset.clone(), cfg.sound_volume);
+    let restore = audio_fx::begin_dictation_audio_action(&cfg.dictation_audio_action);
+    if let Ok(mut ar) = state.audio_restore.lock() {
+        *ar = Some(restore);
+    }
+
     state.meter_level.store(0.0_f32.to_bits(), Ordering::Relaxed);
     state.meter_active.store(true, Ordering::Relaxed);
 
-    let session = StreamingSession::start_with_meter(
+    let session = match StreamingSession::start_with_meter(
         cfg.input_device,
         engine,
         None,
         Some(Arc::clone(&state.meter_level)),
-    )?;
+    ) {
+        Ok(s) => s,
+        Err(e) => {
+            if let Ok(mut ar) = state.audio_restore.lock() {
+                if let Some(prev) = ar.take() {
+                    audio_fx::restore_dictation_audio_action(prev);
+                }
+            }
+            return Err(e);
+        }
+    };
 
     {
         let mut guard = state.session.lock().map_err(|_| "قفل سشن".to_string())?;
@@ -460,6 +512,13 @@ async fn run_stop_and_transcribe(
             .take()
             .ok_or_else(|| "هیچ ضبط فعالی وجود ندارد".to_string())?
     };
+
+    audio_fx::play_cue(false, cfg.sound_preset.clone(), cfg.sound_volume);
+    if let Ok(mut ar) = state.audio_restore.lock() {
+        if let Some(prev) = ar.take() {
+            std::thread::spawn(move || audio_fx::restore_dictation_audio_action(prev));
+        }
+    }
 
     emit_state(app, DictationState::Processing)?;
 
@@ -548,6 +607,11 @@ fn handle_hook_action(app: tauri::AppHandle, action: HookAction) {
         match action {
             HookAction::Cancel => {
                 state.meter_active.store(false, Ordering::Relaxed);
+                if let Ok(mut ar) = state.audio_restore.lock() {
+                    if let Some(prev) = ar.take() {
+                        std::thread::spawn(move || audio_fx::restore_dictation_audio_action(prev));
+                    }
+                }
                 let session = state.session.lock().ok().and_then(|mut g| g.take());
                 if let Some(s) = session {
                     s.cancel();
@@ -591,12 +655,30 @@ fn get_config(state: State<'_, AppState>) -> Result<GoftarConfig, String> {
 }
 
 #[tauri::command]
-fn get_history(state: State<'_, AppState>) -> Result<Vec<HistoryItem>, String> {
-    state
+fn get_history(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<Vec<HistoryItem>, String> {
+    let retention = state
+        .config
+        .lock()
+        .map(|c| c.history_retention.clone())
+        .unwrap_or_else(|_| "30d".to_string());
+    let mut guard = state
         .history
         .lock()
-        .map(|g| g.clone())
-        .map_err(|_| "خطا در خواندن تاریخچه".to_string())
+        .map_err(|_| "خطا در خواندن تاریخچه".to_string())?;
+    if prune_history_vec(&mut guard, &retention) {
+        let _ = save_history_to_disk(&app, &guard);
+    }
+    Ok(guard.clone())
+}
+
+#[tauri::command]
+fn get_system_locale() -> String {
+    audio_fx::detect_system_ui_language()
+}
+
+#[tauri::command]
+fn preview_sound(preset: String, volume: u8) {
+    audio_fx::play_cue(true, preset, volume);
 }
 
 #[tauri::command]
@@ -658,11 +740,38 @@ fn resume_hotkey() -> Result<(), String> {
 fn save_config(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
-    new_config: GoftarConfig,
+    mut new_config: GoftarConfig,
 ) -> Result<GoftarConfig, String> {
+    hotkey_hook::set_system_enabled(new_config.system_enabled);
     hotkey_hook::update_binding(&new_config.hotkey, new_config.hotkey_mode.clone())?;
     hotkey_hook::stop_capture();
+
+    // نگهداری حداکثر ۳ مدل اخیرِ استفاده‌شده
+    let mut recents: Vec<String> = Vec::new();
+    if !new_config.model_name.trim().is_empty() {
+        recents.push(new_config.model_name.clone());
+    }
+    for m in &new_config.recent_models {
+        if !recents.contains(m) && recents.len() < 3 {
+            recents.push(m.clone());
+        }
+    }
+    for def_m in goftar_core::default_recent_models() {
+        if !recents.contains(&def_m) && recents.len() < 3 {
+            recents.push(def_m);
+        }
+    }
+    new_config.recent_models = recents;
+
     save_config_to_disk(&app, &new_config)?;
+
+    // اگر کاربر بازه نگهداری تاریخچه را تغییر داد، فوراً اعمال شود
+    if let Ok(mut h_guard) = state.history.lock() {
+        if prune_history_vec(&mut h_guard, &new_config.history_retention) {
+            let _ = save_history_to_disk(&app, &h_guard);
+            let _ = app.emit("history-updated", h_guard.clone());
+        }
+    }
 
     if let Some(tray) = app.tray_by_id("main-tray") {
         let mode_str = match new_config.hotkey_mode {
@@ -1008,10 +1117,15 @@ pub fn run() {
             meter_level: Arc::new(AtomicU32::new(0)),
             download_cancel: Mutex::new(None),
             llama: Arc::new(llama_runner::LlamaProcess::new()),
+            audio_restore: Mutex::new(None),
         })
         .setup(|app| {
             let loaded_cfg = load_config_from_disk(app.handle());
-            let loaded_hist = load_history_from_disk(app.handle());
+            let mut loaded_hist = load_history_from_disk(app.handle());
+            if prune_history_vec(&mut loaded_hist, &loaded_cfg.history_retention) {
+                let _ = save_history_to_disk(app.handle(), &loaded_hist);
+            }
+            hotkey_hook::set_system_enabled(loaded_cfg.system_enabled);
             {
                 let state = app.state::<AppState>();
                 if let Ok(mut guard) = state.config.lock() {
@@ -1150,6 +1264,8 @@ pub fn run() {
             get_config,
             save_config,
             get_history,
+            get_system_locale,
+            preview_sound,
             delete_history_item,
             clear_history,
             copy_to_clipboard,

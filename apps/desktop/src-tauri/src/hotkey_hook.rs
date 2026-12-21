@@ -26,6 +26,7 @@ pub enum HookAction {
 struct HookRuntime {
     binding: ParsedBinding,
     mode: HotkeyMode,
+    system_enabled: bool,
     paused: bool,
     down_vks: BTreeSet<u32>,
     recording_active: bool,
@@ -42,6 +43,7 @@ fn rt() -> &'static Mutex<HookRuntime> {
         Mutex::new(HookRuntime {
             binding: parse_shortcut("AltRight").unwrap(),
             mode: HotkeyMode::Hold,
+            system_enabled: true,
             paused: false,
             down_vks: BTreeSet::new(),
             recording_active: false,
@@ -193,6 +195,15 @@ pub fn update_binding(shortcut: &str, mode: HotkeyMode) -> Result<(), String> {
     Ok(())
 }
 
+pub fn set_system_enabled(enabled: bool) {
+    if let Ok(mut guard) = rt().lock() {
+        guard.system_enabled = enabled;
+        if !enabled {
+            guard.key_is_held = false;
+        }
+    }
+}
+
 pub fn start_capture() {
     if let Ok(mut guard) = rt().lock() {
         guard.paused = true;
@@ -334,7 +345,7 @@ unsafe extern "system" fn ll_keyboard_proc(
                         guard.down_vks.remove(&vk);
                     }
 
-                    if guard.paused {
+                    if guard.paused || !guard.system_enabled {
                         (None, false)
                     } else if is_down && vk == 0x1B && guard.recording_active {
                         guard.recording_active = false;

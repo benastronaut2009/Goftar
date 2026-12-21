@@ -15,7 +15,7 @@ let isRecording = false;
 let lastResult = null;
 let historySearch = "";
 let dlProgressState = null;
-let updateStatusText = "";
+let systemLocale = "en"; let updateStatusText = "";
 let pendingUpdateInfo = null;
 let l4StatusBadge = "";
 let l4StatusOk = null; let llamaStatus = null; let llamaProgText = "";
@@ -46,17 +46,24 @@ const achaemenidSvg = encodeURIComponent(
 );
 document.getElementById("stage-frieze").style.backgroundImage = `url("data:image/svg+xml,${achaemenidSvg}")`;
 
+function effectiveLang() {
+  if (!config || !config.ui_language || config.ui_language === "system") {
+    return systemLocale === "fa" ? "fa" : "en";
+  }
+  return config.ui_language === "en" ? "en" : "fa";
+}
+
 function t(key) {
-  const lang = config?.ui_language === "en" ? "en" : "fa";
+  const lang = effectiveLang();
   return TEXT[lang][key] || TEXT.fa[key] || key;
 }
 
 function sideChevron() {
-  return config?.ui_language === "en" ? ICONS.chevronSideEn : ICONS.chevronSideFa;
+  return effectiveLang() === "en" ? ICONS.chevronSideEn : ICONS.chevronSideFa;
 }
 
 function applyLocaleDirection() {
-  const lang = config?.ui_language === "en" ? "en" : "fa";
+  const lang = effectiveLang();
   const theme = config?.ui_theme === "light" ? "light" : "dark";
   document.documentElement.lang = lang;
   document.documentElement.dir = lang === "en" ? "ltr" : "rtl";
@@ -256,12 +263,41 @@ function openUpdateModal(info) {
 function renderGeneral() {
   const wrap = document.createElement("div");
 
-  wrap.appendChild(makeSectionBar(t("shortcutSection"), t("shortcutSideHint")));
-  const hkPanel = document.createElement("div");
-  hkPanel.className = "panel";
+  // 1) بخش Status (فعال/غیرفعال، کلید میانبر، حالت کلید و ۳ مدل اخیر)
+  wrap.appendChild(makeSectionBar(t("statusSection"), t("statusSideHint")));
+  const statusPanel = document.createElement("div");
+  statusPanel.className = "panel";
+
+  const enabled = config.system_enabled ?? true;
+  const masterRow = document.createElement("div");
+  masterRow.className = "setting-row";
+  const dotColor = enabled ? "var(--turquoise)" : "var(--danger)";
+  const statusMainTxt = enabled ? t("statusEnabled") : t("statusDisabled");
+  const statusSubTxt = enabled
+    ? `${t("statusReadySub")} · ${config.hotkey} (${config.hotkey_mode === "hold" ? t("modeHold") : t("modeToggle")})`
+    : t("statusDisabledSub");
+  masterRow.innerHTML = `
+    <div class="row-flex" style="gap:10px;">
+      <span style="width:8px; height:8px; border-radius:50%; background:${dotColor}; display:inline-block;"></span>
+      <div class="setting-meta">
+        <span class="setting-label" style="font-weight:600;">${statusMainTxt}</span>
+        <span class="setting-sub">${statusSubTxt}</span>
+      </div>
+    </div>
+  `;
+  const toggleSysBtn = document.createElement("button");
+  toggleSysBtn.className = enabled ? "glass-pill-btn" : "glass-pill-btn turquoise";
+  toggleSysBtn.textContent = enabled ? t("btnDisable") : t("btnEnable");
+  toggleSysBtn.onclick = async () => {
+    config.system_enabled = !enabled;
+    await persistConfig();
+    renderPage();
+  };
+  masterRow.appendChild(toggleSysBtn);
+  statusPanel.appendChild(masterRow);
 
   const modeLabel = config.hotkey_mode === "hold" ? t("modeHold") : t("modeToggle");
-  hkPanel.appendChild(
+  statusPanel.appendChild(
     makeModalRow(t("hotkeyMode"), t("hotkeyModeSub"), modeLabel, "", () => {
       openPickerModal(
         t("hotkeyMode"),
@@ -279,6 +315,31 @@ function renderGeneral() {
     })
   );
 
+  // انتخاب سریع مدل از بین ۳ مدل اخیر استفاده‌شده (پیش‌فرض ۳ مدل ترانه)
+  const recentList = (config.recent_models && config.recent_models.length
+    ? config.recent_models
+    : [
+        "ggml-taraneh-wbase-q8_0.bin",
+        "ggml-taraneh-wmedium-q5_0.bin",
+        "ggml-taraneh-wlarge-q5_0.bin",
+      ]
+  ).slice(0, 3);
+  if (!recentList.includes(config.model_name)) {
+    recentList.unshift(config.model_name);
+    recentList.length = Math.min(3, recentList.length);
+  }
+  const modelOpts = recentList.map((id) => {
+    const found = catalog.find((c) => c.id === id);
+    return { value: id, label: found ? found.title : id };
+  });
+  statusPanel.appendChild(
+    makePopoverRow(t("speechModel"), t("speechModelSub"), modelOpts, config.model_name, false, async (val) => {
+      config.model_name = val;
+      await persistConfig();
+      renderPage();
+    })
+  );
+
   const presets = [
     { value: "AltRight|hold", label: "AltRight (Hold)" },
     { value: "AltLeft|hold", label: "AltLeft (Hold)" },
@@ -287,7 +348,7 @@ function renderGeneral() {
     { value: "Alt+Shift+Space|toggle", label: "Shift + Alt + Space (Toggle)" },
     { value: "F9|toggle", label: "F9 (Toggle)" },
   ];
-  hkPanel.appendChild(
+  statusPanel.appendChild(
     makeModalRow(t("quickPresets"), t("quickPresetsSub"), config.hotkey, "", () => {
       openPickerModal(
         t("quickPresets"),
@@ -308,10 +369,8 @@ function renderGeneral() {
   const customRow = document.createElement("div");
   customRow.className = "setting-row";
   customRow.innerHTML = `<div class="setting-meta"><span class="setting-label">${t("customCombo")}</span><span class="setting-sub">${t("customComboSub")}</span></div>`;
-
   const customControls = document.createElement("div");
   customControls.className = "row-flex";
-
   const dock = document.createElement("div");
   dock.className = "keycap-dock";
   [
@@ -355,7 +414,6 @@ function renderGeneral() {
       renderPage();
     });
   };
-
   const applyBtn = document.createElement("button");
   applyBtn.className = "glass-pill-btn";
   applyBtn.textContent = t("apply");
@@ -369,18 +427,20 @@ function renderGeneral() {
     await persistConfig();
     renderPage();
   };
-
   customControls.appendChild(dock);
   customControls.appendChild(mainKeyTrigger);
   customControls.appendChild(applyBtn);
   customRow.appendChild(customControls);
-  hkPanel.appendChild(customRow);
+  statusPanel.appendChild(customRow);
+  wrap.appendChild(statusPanel);
 
-  const sysPanel = document.createElement("div");
-  sysPanel.className = "panel";
+  // 2) بخش Audio (میکروفون، روشن/خاموش دستی، مدیریت مدیا و افکت صوتی)
+  wrap.appendChild(makeSectionBar(t("audioSection"), t("audioOnlyHint")));
+  const audioPanel = document.createElement("div");
+  audioPanel.className = "panel";
 
   const micDisplay = config.input_device || t("sysDefault");
-  sysPanel.appendChild(
+  audioPanel.appendChild(
     makeModalRow(t("micLabel"), t("micSub"), micDisplay, ICONS.micSmall, () => {
       const opts = [
         { value: "", label: t("sysDefault") },
@@ -394,39 +454,128 @@ function renderGeneral() {
     })
   );
 
-  const gpuOptions = (hwInfo?.gpus?.length ? hwInfo.gpus : [{ index: 0, name: "Default GPU 0", vram_mb: 0 }, { index: 1, name: "Secondary GPU 1", vram_mb: 0 }])
-    .map((g) => ({
-      value: String(g.index),
-      label: `${g.index} — ${g.name}`,
-      sub: g.vram_mb ? `${g.vram_mb} MB VRAM` : "",
-    }));
-  const activeGpuObj = gpuOptions.find((g) => g.value === String(config.gpu_device ?? 0)) || gpuOptions[0];
-  sysPanel.appendChild(
-    makeModalRow(t("gpuDevice"), t("gpuSub"), activeGpuObj.label, "", () => {
-      openPickerModal(t("gpuDevice"), gpuOptions, String(config.gpu_device ?? 0), async (val) => {
-        config.gpu_device = parseInt(val, 10) || 0;
-        await persistConfig();
-        renderPage();
-      });
+  audioPanel.appendChild(
+    makeToggleRow(t("micActiveLabel"), t("micActiveSub"), config.mic_enabled ?? true, async (val) => {
+      config.mic_enabled = val;
+      await persistConfig();
     })
   );
 
-  sysPanel.appendChild(
+  audioPanel.appendChild(
     makePopoverRow(
-      t("hudPos"),
-      t("hudPosSub"),
+      t("audioActionLabel"),
+      t("audioActionSub"),
       [
-        { value: "bottom", label: t("hudBottom") },
-        { value: "top", label: t("hudTop") },
+        { value: "none", label: t("actNone") },
+        { value: "mute", label: t("actMute") },
+        { value: "pause", label: t("actPause") },
+        { value: "duck", label: t("actDuck") },
       ],
-      config.hud_position || "bottom",
+      config.dictation_audio_action || "none",
       false,
       async (val) => {
-        config.hud_position = val;
+        config.dictation_audio_action = val;
         await persistConfig();
         renderPage();
       }
     )
+  );
+
+  audioPanel.appendChild(
+    makePopoverRow(
+      t("soundPresetLabel"),
+      t("soundPresetSub"),
+      [
+        { value: "soft_pop", label: t("sndSoftPop") },
+        { value: "crystal", label: t("sndCrystal") },
+        { value: "click", label: t("sndClick") },
+        { value: "warm_synth", label: t("sndWarm") },
+      ],
+      config.sound_preset || "soft_pop",
+      false,
+      async (val) => {
+        config.sound_preset = val;
+        await persistConfig();
+        const vol = (config.sound_volume ?? 50) > 0 ? config.sound_volume : 50;
+        GoftarAPI.previewSound(val, vol);
+        renderPage();
+      }
+    )
+  );
+
+  audioPanel.appendChild(
+    makePopoverRow(
+      t("soundVolLabel"),
+      t("soundVolSub"),
+      [
+        { value: "0", label: t("volOff") },
+        { value: "50", label: t("vol50") },
+        { value: "100", label: t("vol100") },
+      ],
+      String(config.sound_volume ?? 50),
+      false,
+      async (val) => {
+        const v = parseInt(val, 10) || 0;
+        config.sound_volume = v;
+        await persistConfig();
+        if (v > 0) GoftarAPI.previewSound(config.sound_preset || "soft_pop", v);
+        renderPage();
+      }
+    )
+  );
+  wrap.appendChild(audioPanel);
+
+  // 3) بخش History Retention و پاک کردن تاریخچه
+  wrap.appendChild(makeSectionBar(t("histSection"), t("histSideHint")));
+  const histPanel = document.createElement("div");
+  histPanel.className = "panel";
+  histPanel.appendChild(
+    makePopoverRow(
+      t("histRetentionLabel"),
+      t("histRetentionSub"),
+      [
+        { value: "off", label: t("retOff") },
+        { value: "24h", label: t("ret24h") },
+        { value: "7d", label: t("ret7d") },
+        { value: "30d", label: t("ret30d") },
+        { value: "forever", label: t("retForever") },
+      ],
+      config.history_retention || "30d",
+      false,
+      async (val) => {
+        config.history_retention = val;
+        await persistConfig();
+        historyItems = await GoftarAPI.getHistory();
+        renderPage();
+      }
+    )
+  );
+
+  const clrRow = document.createElement("div");
+  clrRow.className = "setting-row";
+  clrRow.innerHTML = `<div class="setting-meta"><span class="setting-label">${t("clearHistBtn")}</span></div>`;
+  const clrBtn = document.createElement("button");
+  clrBtn.className = "glass-pill-btn";
+  clrBtn.textContent = t("clearAll");
+  clrBtn.onclick = async () => {
+    await GoftarAPI.clearHistory();
+    historyItems = [];
+    showNotice(t("histCleared"));
+  };
+  clrRow.appendChild(clrBtn);
+  histPanel.appendChild(clrRow);
+  wrap.appendChild(histPanel);
+
+  // 4) بخش پایانی App & System (اجرای خودکار، زبان سیستم/فارسی/انگلیسی، پوسته، HUD، گرافیک، آپدیت)
+  wrap.appendChild(makeSectionBar(t("appSysSection"), t("audioSideHint")));
+  const sysPanel = document.createElement("div");
+  sysPanel.className = "panel";
+
+  sysPanel.appendChild(
+    makeToggleRow(t("autostart"), t("autostartSub"), autostartEnabled, async (val, inp) => {
+      autostartEnabled = await GoftarAPI.setAutostart(val);
+      inp.checked = autostartEnabled;
+    })
   );
 
   sysPanel.appendChild(
@@ -434,10 +583,11 @@ function renderGeneral() {
       t("uiLang"),
       t("langSub"),
       [
-        { value: "fa", label: "فارسی (RTL)" },
-        { value: "en", label: "English (LTR)" },
+        { value: "system", label: t("langSystem") },
+        { value: "fa", label: "فارسی" },
+        { value: "en", label: "English" },
       ],
-      config.ui_language || "fa",
+      config.ui_language || "system",
       false,
       async (val) => {
         config.ui_language = val;
@@ -466,16 +616,44 @@ function renderGeneral() {
   );
 
   sysPanel.appendChild(
-    makeToggleRow(t("gpuEnable"), t("gpuEnableSub"), config.use_gpu, async (val) => {
-      config.use_gpu = val;
-      await persistConfig();
+    makePopoverRow(
+      t("hudPos"),
+      t("hudPosSub"),
+      [
+        { value: "bottom", label: t("hudBottom") },
+        { value: "top", label: t("hudTop") },
+      ],
+      config.hud_position || "bottom",
+      false,
+      async (val) => {
+        config.hud_position = val;
+        await persistConfig();
+        renderPage();
+      }
+    )
+  );
+
+  const gpuOptions = (hwInfo?.gpus?.length ? hwInfo.gpus : [{ index: 0, name: "Default GPU 0", vram_mb: 0 }, { index: 1, name: "Secondary GPU 1", vram_mb: 0 }])
+    .map((g) => ({
+      value: String(g.index),
+      label: `${g.index} — ${g.name}`,
+      sub: g.vram_mb ? `${g.vram_mb} MB VRAM` : "",
+    }));
+  const activeGpuObj = gpuOptions.find((g) => g.value === String(config.gpu_device ?? 0)) || gpuOptions[0];
+  sysPanel.appendChild(
+    makeModalRow(t("gpuDevice"), t("gpuSub"), activeGpuObj.label, "", () => {
+      openPickerModal(t("gpuDevice"), gpuOptions, String(config.gpu_device ?? 0), async (val) => {
+        config.gpu_device = parseInt(val, 10) || 0;
+        await persistConfig();
+        renderPage();
+      });
     })
   );
 
   sysPanel.appendChild(
-    makeToggleRow(t("autostart"), t("autostartSub"), autostartEnabled, async (val, inp) => {
-      autostartEnabled = await GoftarAPI.setAutostart(val);
-      inp.checked = autostartEnabled;
+    makeToggleRow(t("gpuEnable"), t("gpuEnableSub"), config.use_gpu, async (val) => {
+      config.use_gpu = val;
+      await persistConfig();
     })
   );
 
@@ -488,7 +666,7 @@ function renderGeneral() {
 
   const checkUpdRow = document.createElement("div");
   checkUpdRow.className = "setting-row";
-  checkUpdRow.innerHTML = `<div class="setting-meta"><span class="setting-label">GitHub Releases</span><span class="setting-sub">${updateStatusText || "v0.3.2-beta"}</span></div>`;
+  checkUpdRow.innerHTML = `<div class="setting-meta"><span class="setting-label">GitHub Releases</span><span class="setting-sub">${updateStatusText || "v0.3.3-beta"}</span></div>`;
   const checkUpdBtn = document.createElement("button");
   checkUpdBtn.className = "glass-pill-btn";
   checkUpdBtn.textContent = t("checkUpdateBtn");
@@ -511,12 +689,9 @@ function renderGeneral() {
   checkUpdRow.appendChild(checkUpdBtn);
   sysPanel.appendChild(checkUpdRow);
 
-  wrap.appendChild(hkPanel);
-  wrap.appendChild(makeSectionBar(t("audioHwSection"), t("audioSideHint")));
   wrap.appendChild(sysPanel);
   return wrap;
 }
-
 function renderOutput() {
   const wrap = document.createElement("div");
   wrap.innerHTML = `
@@ -713,7 +888,7 @@ function renderHistory() {
       const foot = document.createElement("div");
       foot.className = "row-flex";
       foot.style.justifyContent = "space-between";
-      const time = new Date(item.timestamp_ms).toLocaleTimeString(config?.ui_language === "en" ? "en-US" : "fa-IR", {
+      const time = new Date(item.timestamp_ms).toLocaleTimeString(effectiveLang() === "en" ? "en-US" : "fa-IR", {
         hour: "2-digit",
         minute: "2-digit",
       });
@@ -761,7 +936,7 @@ function renderHistory() {
 
     const sel = filtered.find((i) => i.id === selectedHistoryId);
     if (sel) {
-      const locale = config?.ui_language === "en" ? "en-US" : "fa-IR";
+      const locale = effectiveLang() === "en" ? "en-US" : "fa-IR";
       const fullDate = new Date(sel.timestamp_ms).toLocaleString(locale, {
         dateStyle: "medium",
         timeStyle: "short",
@@ -1126,8 +1301,24 @@ function renderLabs() {
 }
 
 function openWhatsNewModal() {
-  const isEn = config?.ui_language === "en";
+  const isEn = effectiveLang() === "en";
   const releases = [
+    {
+      ver: "v0.3.3-beta",
+      date: isEn ? "Dec 21, 2026" : "۱ دی ۱۴۰۵",
+      features: [
+        {
+          text: isEn ? "Redesigned General settings: Status bar, 3 recent models, media Mute/Duck/Pause & History retention" : "چیدمان جدید عمومی: بخش وضعیت، ۳ مدل اخیر، کنترل مدیا و بازه نگهداری تاریخچه",
+          tab: "general",
+          cta: isEn ? "Open General" : "برو به عمومی",
+        },
+        {
+          text: isEn ? "Custom start/stop cue sounds with 50%/100%/Off volume control" : "افکت‌های صوتی شروع و پایان ضبط با کنترل ولوم و ۴ نوع صدا",
+          tab: "general",
+          cta: isEn ? "Test Sounds" : "تست صداها",
+        },
+      ],
+    },
     {
       ver: "v0.3.2-beta",
       date: isEn ? "Dec 21, 2026" : "۳۰ آذر ۱۴۰۵",
@@ -1374,7 +1565,7 @@ GoftarAPI.onDownloadProgress((p) => {
 });
 
 async function init() {
-  const [models, micList, cfg, hw, cat, auto, hist, llSt] = await Promise.all([
+  const [models, micList, cfg, hw, cat, auto, hist, llSt, sysLoc] = await Promise.all([
     GoftarAPI.listModels(),
     GoftarAPI.listMicrophones(),
     GoftarAPI.getConfig(),
@@ -1383,6 +1574,7 @@ async function init() {
     GoftarAPI.getAutostart(),
     GoftarAPI.getHistory(),
     GoftarAPI.getBuiltinLlamaStatus(),
+    GoftarAPI.getSystemLocale(),
   ]);
   installedModels = models;
   mics = micList;
@@ -1392,6 +1584,7 @@ async function init() {
   autostartEnabled = auto;
   historyItems = hist;
   llamaStatus = llSt;
+  systemLocale = sysLoc || "en";
 
   syncCustomFromConfig();
   applyLocaleDirection();

@@ -21,6 +21,7 @@ tauri = { version = "2", features = ["tray-icon"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 arboard = "3"
+cpal = "0.17"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "json"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
@@ -29,7 +30,15 @@ tauri-plugin-autostart = "2"
 
 [target.'cfg(windows)'.dependencies]
 ash = { version = "0.38", default-features = false, features = ["loaded"] }
-windows = { version = "0.58", features = ["Win32_Graphics_Dxgi", "Win32_Foundation"] }
+window-vibrancy = "0.7"
+windows = { version = "0.58", features = [
+    "Win32_Graphics_Dxgi",
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_System_Com",
+    "Win32_Globalization",
+] }
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_UI_Input_KeyboardAndMouse",

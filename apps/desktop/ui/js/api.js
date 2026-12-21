@@ -3,6 +3,8 @@ const { listen } = window.__TAURI__.event;
 
 export const GoftarAPI = {
   getConfig: () => invoke("get_config"),
+  getSystemLocale: () => invoke("get_system_locale"),
+  previewSound: (preset, volume) => invoke("preview_sound", { preset, volume }),
   saveConfig: (newConfig) => invoke("save_config", { newConfig }),
   getHistory: () => invoke("get_history"),
   deleteHistoryItem: (id) => invoke("delete_history_item", { id }),

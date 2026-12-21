@@ -5,3 +5,9 @@ models/*.gguf
 .DS_Store
 Thumbs.db
 .cargo/config.toml
+
+models/*.onnx
+models/*.part
+models/*.json
+*.dll
+*.exe
