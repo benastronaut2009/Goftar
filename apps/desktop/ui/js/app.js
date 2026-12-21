@@ -18,7 +18,7 @@ let dlProgressState = null;
 let updateStatusText = "";
 let pendingUpdateInfo = null;
 let l4StatusBadge = "";
-let l4StatusOk = null;
+let l4StatusOk = null; let llamaStatus = null; let llamaProgText = "";
 
 let customMods = { ctrl: false, alt: false, shift: false };
 let customMainKey = "";
@@ -57,8 +57,15 @@ function sideChevron() {
 
 function applyLocaleDirection() {
   const lang = config?.ui_language === "en" ? "en" : "fa";
+  const theme = config?.ui_theme === "light" ? "light" : "dark";
   document.documentElement.lang = lang;
   document.documentElement.dir = lang === "en" ? "ltr" : "rtl";
+  document.documentElement.setAttribute("data-theme", theme);
+  const strokeCol = theme === "light" ? "#0f172a" : "#ffffff";
+  const frieze = encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="56" height="44" viewBox="0 0 56 44" fill="none" stroke="${strokeCol}" stroke-width="0.9"><path d="M0 22L14 8L28 22L14 36Z M28 22L42 8L56 22L42 36Z"/><path d="M14 14L22 22L14 30L6 22Z M42 14L50 22L42 30L34 22Z"/><circle cx="28" cy="22" r="2"/></svg>`
+  );
+  document.getElementById("stage-frieze").style.backgroundImage = `url("data:image/svg+xml,${frieze}")`;
   document.querySelectorAll("[data-i18n]").forEach((el) => {
     el.textContent = t(el.dataset.i18n);
   });
@@ -446,11 +453,15 @@ function renderGeneral() {
       t("themeSub"),
       [
         { value: "dark", label: t("themeDark") },
-        { value: "light", label: t("themeLightSoon") },
+        { value: "light", label: t("themeLight") },
       ],
-      "dark",
-      true,
-      async () => {}
+      config.ui_theme || "dark",
+      false,
+      async (val) => {
+        config.ui_theme = val;
+        await persistConfig();
+        renderPage();
+      }
     )
   );
 
@@ -477,7 +488,7 @@ function renderGeneral() {
 
   const checkUpdRow = document.createElement("div");
   checkUpdRow.className = "setting-row";
-  checkUpdRow.innerHTML = `<div class="setting-meta"><span class="setting-label">GitHub Releases</span><span class="setting-sub">${updateStatusText || "v0.3.1-beta"}</span></div>`;
+  checkUpdRow.innerHTML = `<div class="setting-meta"><span class="setting-label">GitHub Releases</span><span class="setting-sub">${updateStatusText || "v0.3.2-beta"}</span></div>`;
   const checkUpdBtn = document.createElement("button");
   checkUpdBtn.className = "glass-pill-btn";
   checkUpdBtn.textContent = t("checkUpdateBtn");
@@ -871,6 +882,7 @@ function renderLabs() {
   );
 
   const providers = [
+    { value: "builtin_llama", label: t("l4Builtin"), endpoint: "http://127.0.0.1:18432/v1/chat/completions", model: "qwen2.5-1.5b-instruct-q4_k_m.gguf" },
     { value: "ollama", label: t("l4Ollama"), endpoint: "http://127.0.0.1:11434/v1/chat/completions", model: "qwen2.5:1.5b" },
     { value: "gemini", label: t("l4Gemini"), endpoint: "", model: "gemini-2.5-flash" },
     { value: "openai_compat", label: t("l4OpenAiCompat"), endpoint: "https://api.x.ai/v1/chat/completions", model: "grok-3-mini" },
@@ -940,7 +952,34 @@ function renderLabs() {
   l4Panel.appendChild(modelRow);
 
   let epIn = null;
-  if ((config.layer4_provider || "ollama") !== "gemini") {
+  if (config.layer4_provider === "builtin_llama") {
+    const bRow = document.createElement("div");
+    bRow.className = "setting-row";
+    const ready = llamaStatus && llamaStatus.engine_installed && llamaStatus.model_installed;
+    const bSub = llamaProgText || (ready ? t("l4BuiltinReady") : "llama-server.exe + qwen2.5-1.5b-instruct");
+    bRow.innerHTML = `<div class="setting-meta"><span class="setting-label">${t("l4Builtin")}</span><span class="setting-sub" id="llama-sub-txt">${bSub}</span></div>`;
+    if (!ready) {
+      const dlB = document.createElement("button");
+      dlB.className = "glass-pill-btn turquoise";
+      dlB.textContent = t("l4SetupBuiltin");
+      dlB.onclick = async () => {
+        dlB.disabled = true;
+        try {
+          await GoftarAPI.setupBuiltinLlama();
+          llamaStatus = await GoftarAPI.getBuiltinLlamaStatus();
+          llamaProgText = "";
+        } catch (err) {
+          showNotice(String(err));
+          llamaProgText = "";
+        }
+        renderPage();
+      };
+      bRow.appendChild(dlB);
+    }
+    l4Panel.appendChild(bRow);
+  }
+
+  if ((config.layer4_provider || "ollama") !== "gemini" && config.layer4_provider !== "builtin_llama") {
     const epRow = document.createElement("div");
     epRow.className = "setting-row";
     epRow.innerHTML = `<div class="setting-meta"><span class="setting-label">${t("l4Endpoint")}</span></div>`;
@@ -959,7 +998,7 @@ function renderLabs() {
   }
 
   let keyIn = null;
-  if ((config.layer4_provider || "ollama") !== "ollama") {
+  if ((config.layer4_provider || "ollama") !== "ollama" && config.layer4_provider !== "builtin_llama") {
     const keyRow = document.createElement("div");
     keyRow.className = "setting-row";
     keyRow.innerHTML = `<div class="setting-meta"><span class="setting-label">${t("l4ApiKey")}</span></div>`;
@@ -1089,6 +1128,27 @@ function renderLabs() {
 function openWhatsNewModal() {
   const isEn = config?.ui_language === "en";
   const releases = [
+    {
+      ver: "v0.3.2-beta",
+      date: isEn ? "Dec 21, 2026" : "۳۰ آذر ۱۴۰۵",
+      features: [
+        {
+          text: isEn ? "Built-in local llama.cpp + Qwen2.5-1.5B AI engine (no Ollama required)" : "موتور داخلی هوش مصنوعی (llama.cpp + Qwen2.5-1.5B بدون نیاز به Ollama)",
+          tab: "labs",
+          cta: isEn ? "Open Labs" : "باز کردن آزمایشگاه",
+        },
+        {
+          text: isEn ? "Offline 35k-word MIT Persian phonetic spell-checker in Layer 3" : "املایاب آوایی آفلاین فارسی با ۳۵٬۰۰۰ واژه در لایه ۳",
+          tab: "output",
+          cta: isEn ? "Open Output" : "تست در خروجی",
+        },
+        {
+          text: isEn ? "Light Mode UI, refined Iranian sidebar icons & smooth HUD implode animation" : "پوسته روشن (Light Mode)، آیکون‌های باجزئیات‌تر و بسته شدن نرم HUD",
+          tab: "general",
+          cta: isEn ? "Switch Theme" : "تغییر پوسته",
+        },
+      ],
+    },
     {
       ver: "v0.3.1-beta",
       date: isEn ? "Dec 21, 2026" : "۳۰ آذر ۱۴۰۵",
@@ -1291,6 +1351,14 @@ GoftarAPI.onUpdateProgress((p) => {
   }
 });
 
+GoftarAPI.onLlamaSetupProgress((p) => {
+  const mb = (p.downloaded_bytes / (1024 * 1024)).toFixed(1);
+  const tot = p.total_bytes ? (p.total_bytes / (1024 * 1024)).toFixed(1) : "?";
+  llamaProgText = `${p.stage}: ${mb} / ${tot} MB (${p.percent}%)`;
+  const el = document.getElementById("llama-sub-txt");
+  if (el) el.textContent = llamaProgText;
+});
+
 GoftarAPI.onDownloadProgress((p) => {
   const mbDone = (p.downloaded_bytes / (1024 * 1024)).toFixed(1);
   const mbTotal = p.total_bytes ? (p.total_bytes / (1024 * 1024)).toFixed(1) : "?";
@@ -1306,7 +1374,7 @@ GoftarAPI.onDownloadProgress((p) => {
 });
 
 async function init() {
-  const [models, micList, cfg, hw, cat, auto, hist] = await Promise.all([
+  const [models, micList, cfg, hw, cat, auto, hist, llSt] = await Promise.all([
     GoftarAPI.listModels(),
     GoftarAPI.listMicrophones(),
     GoftarAPI.getConfig(),
@@ -1314,6 +1382,7 @@ async function init() {
     GoftarAPI.getModelCatalog(),
     GoftarAPI.getAutostart(),
     GoftarAPI.getHistory(),
+    GoftarAPI.getBuiltinLlamaStatus(),
   ]);
   installedModels = models;
   mics = micList;
@@ -1322,6 +1391,7 @@ async function init() {
   catalog = cat;
   autostartEnabled = auto;
   historyItems = hist;
+  llamaStatus = llSt;
 
   syncCustomFromConfig();
   applyLocaleDirection();

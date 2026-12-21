@@ -94,7 +94,9 @@ fn send_chat_request(cfg: &GoftarConfig, sys_prompt: &str, user_text: &str, max_
         return Ok(out);
     }
 
-    let endpoint = if cfg.layer4_endpoint.trim().is_empty() {
+    let endpoint = if cfg.layer4_provider == "builtin_llama" {
+        "http://127.0.0.1:18432/v1/chat/completions"
+    } else if cfg.layer4_endpoint.trim().is_empty() {
         "http://127.0.0.1:11434/v1/chat/completions"
     } else {
         cfg.layer4_endpoint.trim()

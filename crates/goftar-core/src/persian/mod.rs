@@ -2,6 +2,7 @@ pub mod auto_punct;
 pub mod numbers;
 pub mod orthography;
 pub mod self_correct;
+pub mod spellcheck;
 pub mod punctuation;
 pub mod tech_terms;
 
@@ -9,6 +10,7 @@ use auto_punct::{apply_auto_punctuation, strip_pause_markers};
 use numbers::convert_spoken_numbers;
 use orthography::apply_persian_orthography;
 use self_correct::apply_self_correction;
+use spellcheck::correct_phonetic_typos;
 use punctuation::apply_spoken_punctuation;
 use serde::{Deserialize, Serialize};
 use tech_terms::replace_tech_terms;
@@ -328,6 +330,7 @@ pub fn process_persian_with_options(input: &str, opts: &PersianOptions) -> Strin
 
     if opts.spell_check {
         tokens = apply_persian_orthography(&tokens);
+        tokens = correct_phonetic_typos(&tokens);
     }
 
     if opts.normalize_half_space {

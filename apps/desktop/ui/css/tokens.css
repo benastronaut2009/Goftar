@@ -12,9 +12,13 @@
   --bg-obsidian: #141517;
   --bg-sidebar: #000000;
   --bg-surface: #18191c;
+  --bg-panel-grad: linear-gradient(180deg, rgba(30, 32, 38, 0.78) 0%, rgba(21, 22, 26, 0.92) 100%);
+  --panel-rim: linear-gradient(135deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.08) 32%, rgba(255, 255, 255, 0.015) 58%, transparent 74%);
   --bg-surface-hover: rgba(255, 255, 255, 0.05);
   --bg-btn: #222429;
-  --bg-glass: rgba(28, 30, 35, 0.72);
+  --bg-glass: rgba(28, 30, 35, 0.74);
+  --bg-keycap-dock: rgba(0, 0, 0, 0.42);
+  --bg-keycap: linear-gradient(180deg, rgba(255, 255, 255, 0.10) 0%, rgba(255, 255, 255, 0.03) 100%);
   --border-hairline: rgba(255, 255, 255, 0.075);
   --border-glass: rgba(255, 255, 255, 0.13);
   --text-main: #f1f3f6;
@@ -26,10 +30,36 @@
   --ice: #7dd3fc;
   --danger: #f43f5e;
   --amber: #ea580c;
+  --frieze-stroke: #ffffff;
   --radius-card: 13px;
   --radius-control: 9px;
   --radius-modal: 20px;
   --font-ui: "Vazirmatn", "Segoe UI", Tahoma, sans-serif;
+}
+
+:root[data-theme="light"] {
+  --bg-frame: #ffffff;
+  --bg-obsidian: #f3f4f7;
+  --bg-sidebar: #ffffff;
+  --bg-surface: #ffffff;
+  --bg-panel-grad: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(249, 250, 252, 0.92) 100%);
+  --panel-rim: linear-gradient(135deg, rgba(255, 255, 255, 0.95) 0%, rgba(15, 23, 42, 0.08) 40%, rgba(15, 23, 42, 0.03) 70%, transparent 88%);
+  --bg-surface-hover: rgba(15, 23, 42, 0.05);
+  --bg-btn: #eaedf2;
+  --bg-glass: rgba(255, 255, 255, 0.78);
+  --bg-keycap-dock: rgba(15, 23, 42, 0.06);
+  --bg-keycap: linear-gradient(180deg, #ffffff 0%, #eef1f5 100%);
+  --border-hairline: rgba(15, 23, 42, 0.085);
+  --border-glass: rgba(15, 23, 42, 0.12);
+  --text-main: #111827;
+  --text-title: #1f2937;
+  --text-muted: #4b5563;
+  --text-dim: #6b7280;
+  --turquoise: #0d9488;
+  --turquoise-soft: rgba(13, 148, 136, 0.12);
+  --ice: #0284c7;
+  --danger: #e11d48;
+  --frieze-stroke: #0f172a;
 }
 
 *, *::before, *::after {

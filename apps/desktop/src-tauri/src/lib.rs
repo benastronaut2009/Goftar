@@ -2,6 +2,7 @@ mod downloader;
 mod hardware;
 mod hotkey_hook;
 mod layer4;
+mod llama_runner;
 mod paste;
 mod updater;
 
@@ -69,6 +70,7 @@ struct AppState {
     meter_active: Arc<AtomicBool>,
     meter_level: Arc<AtomicU32>,
     download_cancel: Mutex<Option<Arc<AtomicBool>>>,
+    llama: Arc<llama_runner::LlamaProcess>,
 }
 
 #[derive(Clone, Serialize)]
@@ -217,7 +219,7 @@ fn append_history_item(app: &tauri::AppHandle, item: HistoryItem) {
 }
 
 #[cfg(windows)]
-fn style_main_window_titlebar() {
+fn style_main_window_titlebar(theme: &str) {
     use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
     use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW;
 
@@ -225,10 +227,10 @@ fn style_main_window_titlebar() {
     unsafe {
         let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
         if !hwnd.is_null() {
-            let dark: u32 = 1;
-            // مشکی خالص (#000000) برای یکدست شدن با سایدبار
-            let caption_color: u32 = 0x00000000;
-            let text_color: u32 = 0x00F5F3F1;
+            let is_light = theme == "light";
+            let dark: u32 = if is_light { 0 } else { 1 };
+            let caption_color: u32 = if is_light { 0x00FFFFFF } else { 0x00000000 };
+            let text_color: u32 = if is_light { 0x00181411 } else { 0x00F5F3F1 };
             let _ = DwmSetWindowAttribute(hwnd, 20, &dark as *const u32 as *const _, 4);
             let _ = DwmSetWindowAttribute(hwnd, 35, &caption_color as *const u32 as *const _, 4);
             let _ = DwmSetWindowAttribute(hwnd, 36, &text_color as *const u32 as *const _, 4);
@@ -475,6 +477,14 @@ async fn run_stop_and_transcribe(
     let clean_raw = strip_pause_markers(&raw_text);
 
     if cfg.layer4_enabled && !processed_text.trim().is_empty() {
+        if cfg.layer4_provider == "builtin_llama" {
+            let app_l = app.clone();
+            let proc_l = Arc::clone(&state.llama);
+            let _ = tauri::async_runtime::spawn_blocking(move || {
+                llama_runner::ensure_server_running(&app_l, &proc_l)
+            })
+            .await;
+        }
         let cfg_l4 = cfg.clone();
         let txt_l4 = processed_text.clone();
         if let Ok(Ok(rewritten)) =
@@ -486,6 +496,13 @@ async fn run_stop_and_transcribe(
             }
         }
     }
+
+    // انیمیشن جمع‌شدن نرم HUD از لبه به مرکز قبل از بسته شدن
+    let _ = app.emit("hud-closing", ());
+    let _ = tauri::async_runtime::spawn_blocking(|| {
+        std::thread::sleep(std::time::Duration::from_millis(230));
+    })
+    .await;
 
     emit_state(app, DictationState::Idle)?;
 
@@ -658,6 +675,9 @@ fn save_config(
         )));
     }
 
+    #[cfg(windows)]
+    style_main_window_titlebar(&new_config.ui_theme);
+
     {
         let mut guard = state
             .config
@@ -805,12 +825,14 @@ fn persist_window_state_now(app: &tauri::AppHandle) {
 
 #[tauri::command]
 fn restart_app(app: tauri::AppHandle) {
+    app.state::<AppState>().llama.stop();
     persist_window_state_now(&app);
     app.restart();
 }
 
 #[tauri::command]
 fn quit_app(app: tauri::AppHandle) {
+    app.state::<AppState>().llama.stop();
     persist_window_state_now(&app);
     app.exit(0);
 }
@@ -831,6 +853,7 @@ async fn download_and_install_update(app: tauri::AppHandle, download_url: String
     .await
     .map_err(|e| e.to_string())??;
 
+    app.state::<AppState>().llama.stop();
     persist_window_state_now(&app);
     app.exit(0);
     Ok(())
@@ -861,7 +884,21 @@ fn preview_persian_processing(state: State<'_, AppState>, text: String) -> Resul
 }
 
 #[tauri::command]
-async fn preview_layer4(state: State<'_, AppState>, text: String) -> Result<String, String> {
+async fn preview_layer4(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    text: String,
+) -> Result<String, String> {
+    let cfg_chk = state.config.lock().map_err(|_| "خطا".to_string())?.clone();
+    if cfg_chk.layer4_provider == "builtin_llama" {
+        let proc_l = Arc::clone(&state.llama);
+        let app_l = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            llama_runner::ensure_server_running(&app_l, &proc_l)
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+    }
     let cfg = state
         .config
         .lock()
@@ -881,15 +918,42 @@ async fn detect_ollama_models() -> Result<Vec<String>, String> {
 }
 
 #[tauri::command]
-async fn test_layer4_connection(state: State<'_, AppState>) -> Result<layer4::ConnectionTestResult, String> {
+async fn test_layer4_connection(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<layer4::ConnectionTestResult, String> {
     let cfg = state
         .config
         .lock()
         .map_err(|_| "خطا در قفل تنظیمات".to_string())?
         .clone();
-    tauri::async_runtime::spawn_blocking(move || layer4::test_connection(&cfg))
+    let proc_l = Arc::clone(&state.llama);
+    tauri::async_runtime::spawn_blocking(move || {
+        if cfg.layer4_provider == "builtin_llama" {
+            if let Err(e) = llama_runner::ensure_server_running(&app, &proc_l) {
+                return layer4::ConnectionTestResult {
+                    ok: false,
+                    latency_ms: 0,
+                    message: e,
+                };
+            }
+        }
+        layer4::test_connection(&cfg)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_builtin_llama_status(app: tauri::AppHandle, state: State<'_, AppState>) -> llama_runner::LlamaStatus {
+    llama_runner::get_status(&app, &state.llama)
+}
+
+#[tauri::command]
+async fn setup_builtin_llama(app: tauri::AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || llama_runner::setup_builtin_llama(&app))
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -943,6 +1007,7 @@ pub fn run() {
             meter_active: Arc::new(AtomicBool::new(false)),
             meter_level: Arc::new(AtomicU32::new(0)),
             download_cancel: Mutex::new(None),
+            llama: Arc::new(llama_runner::LlamaProcess::new()),
         })
         .setup(|app| {
             let loaded_cfg = load_config_from_disk(app.handle());
@@ -966,7 +1031,7 @@ pub fn run() {
                     let _ = main_win.maximize();
                 }
                 #[cfg(windows)]
-                style_main_window_titlebar();
+                style_main_window_titlebar(&loaded_cfg.ui_theme);
             }
 
             if let Some(overlay) = app.get_webview_window("overlay") {
@@ -1061,7 +1126,16 @@ pub fn run() {
                     }
                     WindowEvent::Focused(true) => {
                         #[cfg(windows)]
-                        style_main_window_titlebar();
+                        {
+                            let theme = window
+                                .app_handle()
+                                .state::<AppState>()
+                                .config
+                                .lock()
+                                .map(|c| c.ui_theme.clone())
+                                .unwrap_or_else(|_| "dark".to_string());
+                            style_main_window_titlebar(&theme);
+                        }
                     }
                     WindowEvent::CloseRequested { api, .. } => {
                         persist_window_state_now(window.app_handle());
@@ -1100,6 +1174,8 @@ pub fn run() {
             preview_layer4,
             detect_ollama_models,
             test_layer4_connection,
+            get_builtin_llama_status,
+            setup_builtin_llama,
             set_overlay_state,
             start_recording,
             cancel_recording,
