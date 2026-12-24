@@ -16,6 +16,8 @@ let lastResult = null;
 let historySearch = "";
 let dlProgressState = null;
 let systemLocale = "en"; let updateStatusText = "";
+let ttsStatus = null; let ttsState = "idle"; let ttsDlText = "";
+let ttsTextDraft = "سلام! من گفتار هستم و اکنون می‌توانم متن‌های فارسی را با صدای طبیعی بخوانم.";
 let pendingUpdateInfo = null;
 let l4StatusBadge = "";
 let l4StatusOk = null; let llamaStatus = null; let llamaProgText = "";
@@ -214,6 +216,7 @@ function renderNav() {
     { id: "general", label: t("navGeneral"), icon: ICONS.general },
     { id: "output", label: t("navOutput"), icon: ICONS.output },
     { id: "history", label: t("navHistory"), icon: ICONS.history },
+    { id: "tts", label: t("navTts"), icon: ICONS.tts },
     { id: "meetings", label: t("navMeetings"), icon: ICONS.meetings, soon: true },
     { id: "labs", label: t("navLabs"), icon: ICONS.labs },
   ];
@@ -666,7 +669,7 @@ function renderGeneral() {
 
   const checkUpdRow = document.createElement("div");
   checkUpdRow.className = "setting-row";
-  checkUpdRow.innerHTML = `<div class="setting-meta"><span class="setting-label">GitHub Releases</span><span class="setting-sub">${updateStatusText || "v0.3.3-beta"}</span></div>`;
+  checkUpdRow.innerHTML = `<div class="setting-meta"><span class="setting-label">GitHub Releases</span><span class="setting-sub">${updateStatusText || "v0.4.0-beta"}</span></div>`;
   const checkUpdBtn = document.createElement("button");
   checkUpdBtn.className = "glass-pill-btn";
   checkUpdBtn.textContent = t("checkUpdateBtn");
@@ -701,6 +704,7 @@ function renderOutput() {
         <div class="row-flex">
           <button class="glass-pill-btn ${isRecording ? "" : "turquoise"}" id="btn-live-mic">${isRecording ? t("stopMic") : t("startMic")}</button>
           ${isRecording ? `<button class="glass-pill-btn" id="btn-live-cancel">${t("cancelMic")}</button>` : ""}
+          ${lastResult?.processed_text ? `<button class="icon-bare-btn copy-hover" id="btn-live-speak" title="${t("ttsPlayItem")}">${ICONS.speakerBtn}</button>` : ""}
         </div>
       </div>
       <div style="padding:12px 15px;">
@@ -751,6 +755,8 @@ function renderOutput() {
       await GoftarAPI.stopAndTranscribe().catch((e) => showNotice(String(e)));
     }
   };
+  const liveSpeakBtn = wrap.querySelector("#btn-live-speak");
+  if (liveSpeakBtn) liveSpeakBtn.onclick = () => GoftarAPI.speakText(lastResult.processed_text).catch((e) => showNotice(String(e)));
   const cancelBtn = wrap.querySelector("#btn-live-cancel");
   if (cancelBtn) cancelBtn.onclick = () => GoftarAPI.cancelRecording();
 
@@ -924,6 +930,12 @@ function renderHistory() {
         GoftarAPI.deleteHistoryItem(item.id);
       };
 
+      const spk = document.createElement("button");
+      spk.className = "icon-bare-btn copy-hover";
+      spk.title = t("ttsPlayItem");
+      spk.innerHTML = ICONS.speakerBtn;
+      spk.onclick = (e) => { e.stopPropagation(); GoftarAPI.speakText(item.text).catch((err) => showNotice(String(err))); };
+      btns.appendChild(spk);
       btns.appendChild(cp);
       btns.appendChild(dl);
       foot.appendChild(meta);
@@ -951,7 +963,7 @@ function renderHistory() {
           <div class="panel" style="padding:16px;">
             <div class="row-flex" style="justify-content:space-between; margin-bottom:12px;">
               <span class="setting-sub">${fullDate}</span>
-              <button class="glass-pill-btn turquoise" id="btn-det-copy">${t("copy")}</button>
+              <div class="row-flex"><button class="icon-bare-btn copy-hover" id="btn-det-speak" title="${t("ttsPlayItem")}">${ICONS.speakerBtn}</button><button class="glass-pill-btn turquoise" id="btn-det-copy">${t("copy")}</button></div>
             </div>
             <div class="stat-grid">
               <div class="stat-box"><div class="stat-k">${t("histModel")}</div><div class="stat-v">${sel.model_name || config.model_name}</div></div>
@@ -966,6 +978,7 @@ function renderHistory() {
         </div>
       `;
 
+      detailSide.querySelector("#btn-det-speak").onclick = () => GoftarAPI.speakText(sel.text).catch((err) => showNotice(String(err)));
       const detCp = detailSide.querySelector("#btn-det-copy");
       detCp.onclick = async () => {
         await GoftarAPI.copyText(sel.text);
@@ -995,6 +1008,185 @@ function renderHistory() {
     }
   };
 
+  return wrap;
+}
+
+function renderTts() {
+  const wrap = document.createElement("div");
+  wrap.appendChild(makeSectionBar(t("ttsSection"), t("ttsSideHint")));
+
+  const inputPanel = document.createElement("div");
+  inputPanel.className = "panel";
+  const isPlaying = ttsState === "playing";
+  const isSynth = ttsState === "synthesizing";
+  inputPanel.innerHTML = `
+    <div style="padding:14px 15px;">
+      <textarea class="control-textarea" id="tts-textarea" rows="5" placeholder="${t("ttsPh")}">${ttsTextDraft}</textarea>
+      <div class="row-flex" style="justify-content:space-between; margin-top:10px;">
+        <div class="row-flex">
+          <button class="glass-pill-btn ${isPlaying ? "" : "turquoise"}" id="btn-tts-play" ${isSynth ? "disabled" : ""}>
+            ${isSynth ? t("ttsSynth") : isPlaying ? t("ttsStop") : t("ttsSpeak")}
+          </button>
+          <button class="glass-pill-btn" id="btn-tts-save">${t("ttsSaveWav")}</button>
+        </div>
+        <span class="setting-sub" id="tts-char-count">${ttsTextDraft.length}</span>
+      </div>
+    </div>
+  `;
+  wrap.appendChild(inputPanel);
+
+  const area = inputPanel.querySelector("#tts-textarea");
+  area.oninput = () => {
+    ttsTextDraft = area.value;
+    inputPanel.querySelector("#tts-char-count").textContent = String(ttsTextDraft.length);
+  };
+  inputPanel.querySelector("#btn-tts-play").onclick = async () => {
+    if (ttsState === "playing") {
+      await GoftarAPI.stopTts();
+      return;
+    }
+    try {
+      await GoftarAPI.speakText(area.value);
+    } catch (e) {
+      showNotice(String(e));
+    }
+  };
+  inputPanel.querySelector("#btn-tts-save").onclick = async () => {
+    try {
+      const savedPath = await GoftarAPI.saveTtsWav();
+      showNotice(`${t("ttsSavedMsg")}\n${savedPath}`);
+    } catch (e) {
+      showNotice(String(e));
+    }
+  };
+
+  const cfgPanel = document.createElement("div");
+  cfgPanel.className = "panel";
+
+  const curEngine = config.tts_engine || "piper";
+  cfgPanel.appendChild(
+    makePopoverRow(
+      t("ttsEngineLabel"),
+      "",
+      [
+        { value: "piper", label: t("ttsPiper") },
+        { value: "gemini", label: t("ttsGemini") },
+      ],
+      curEngine,
+      false,
+      async (val) => {
+        config.tts_engine = val;
+        await persistConfig();
+        renderPage();
+      }
+    )
+  );
+
+  if (curEngine === "piper") {
+    const voices = ttsStatus?.voices || [
+      { id: "fa_IR-amir-medium", label: "امیر — فارسی (Amir Medium)", installed: false },
+      { id: "fa_IR-ganji-medium", label: "گنجی — فارسی (Ganji Medium)", installed: false },
+      { id: "fa_IR-gyro-medium", label: "ژیرو — فارسی (Gyro Medium)", installed: false },
+    ];
+    const curVoiceId = config.tts_piper_voice || "fa_IR-amir-medium";
+    const curVoiceObj = voices.find((v) => v.id === curVoiceId) || voices[0];
+
+    cfgPanel.appendChild(
+      makeModalRow(t("ttsVoiceLabel"), "", curVoiceObj.label, "", () => {
+        openPickerModal(
+          t("ttsVoiceLabel"),
+          voices.map((v) => ({
+            value: v.id,
+            label: v.label,
+            sub: v.installed && ttsStatus?.engine_installed ? t("activeBtn") : "",
+          })),
+          curVoiceId,
+          async (val) => {
+            config.tts_piper_voice = val;
+            await persistConfig();
+            renderPage();
+          }
+        );
+      })
+    );
+
+    if (!ttsStatus?.engine_installed || !curVoiceObj.installed) {
+      const dlRow = document.createElement("div");
+      dlRow.className = "setting-row";
+      dlRow.innerHTML = `<div class="setting-meta"><span class="setting-label">${t("ttsPiper")}</span><span class="setting-sub" id="tts-dl-txt">${ttsDlText || curVoiceObj.label}</span></div>`;
+      const dlBtn = document.createElement("button");
+      dlBtn.className = "glass-pill-btn turquoise";
+      dlBtn.textContent = t("ttsInstallVoice");
+      dlBtn.onclick = async () => {
+        dlBtn.disabled = true;
+        try {
+          await GoftarAPI.installPiperVoice(curVoiceObj.id);
+          ttsStatus = await GoftarAPI.getTtsStatus();
+          ttsDlText = "";
+        } catch (err) {
+          showNotice(String(err));
+          ttsDlText = "";
+        }
+        renderPage();
+      };
+      dlRow.appendChild(dlBtn);
+      cfgPanel.appendChild(dlRow);
+    }
+  } else {
+    const gemVoices = [
+      { value: "Kore", label: "Kore (متعادل و واضح)" },
+      { value: "Puck", label: "Puck (پرانرژی)" },
+      { value: "Charon", label: "Charon (بم و جدی)" },
+      { value: "Zephyr", label: "Zephyr (روشن و گرم)" },
+      { value: "Aoede", label: "Aoede (نرم و صمیمی)" },
+      { value: "Fenrir", label: "Fenrir (محکم)" },
+    ];
+    cfgPanel.appendChild(
+      makePopoverRow(t("ttsVoiceLabel"), "", gemVoices, config.tts_gemini_voice || "Kore", false, async (val) => {
+        config.tts_gemini_voice = val;
+        await persistConfig();
+        renderPage();
+      })
+    );
+
+    const keyRow = document.createElement("div");
+    keyRow.className = "setting-row";
+    keyRow.innerHTML = `<div class="setting-meta"><span class="setting-label">${t("l4ApiKey")}</span></div>`;
+    const kIn = document.createElement("input");
+    kIn.className = "control-input";
+    kIn.type = "password";
+    kIn.style.width = "260px";
+    kIn.style.direction = "ltr";
+    kIn.value = config.layer4_api_key || "";
+    kIn.onchange = async () => {
+      config.layer4_api_key = kIn.value.trim();
+      await persistConfig();
+    };
+    keyRow.appendChild(kIn);
+    cfgPanel.appendChild(keyRow);
+  }
+
+  cfgPanel.appendChild(
+    makePopoverRow(
+      t("ttsSpeedLabel"),
+      "",
+      [
+        { value: "0.85", label: "0.85x" },
+        { value: "1", label: "1.0x" },
+        { value: "1.15", label: "1.15x" },
+        { value: "1.3", label: "1.3x" },
+      ],
+      String(config.tts_speed || 1),
+      false,
+      async (val) => {
+        config.tts_speed = parseFloat(val) || 1.0;
+        await persistConfig();
+        renderPage();
+      }
+    )
+  );
+
+  wrap.appendChild(cfgPanel);
   return wrap;
 }
 
@@ -1304,6 +1496,22 @@ function openWhatsNewModal() {
   const isEn = effectiveLang() === "en";
   const releases = [
     {
+      ver: "v0.4.0-beta",
+      date: isEn ? "Dec 22, 2026" : "۱ دی ۱۴۰۵",
+      features: [
+        {
+          text: isEn ? "Text-to-Speech (TTS) with offline Piper Persian voice and Gemini cloud voices, plus WAV export" : "تبدیل متن به صدا (TTS) با صدای فارسی آفلاین Piper و صداهای ابری Gemini، به‌همراه ذخیره WAV",
+          tab: "tts",
+          cta: isEn ? "Open Voice (TTS)" : "باز کردن گوینده",
+        },
+        {
+          text: isEn ? "Read-aloud speaker buttons in History and the live output test" : "دکمه خوانش صوتی کنار متن‌های تاریخچه و در بخش تست زنده خروجی",
+          tab: "history",
+          cta: isEn ? "Open History" : "برو به تاریخچه",
+        },
+      ],
+    },
+    {
       ver: "v0.3.3-beta",
       date: isEn ? "Dec 21, 2026" : "۱ دی ۱۴۰۵",
       features: [
@@ -1435,6 +1643,7 @@ function updateStageTitle() {
     general: t("navGeneral"),
     output: t("navOutput"),
     history: t("navHistory"),
+    tts: t("navTts"),
     meetings: t("navMeetings"),
     labs: t("navLabs"),
   };
@@ -1449,6 +1658,7 @@ function renderPage() {
   if (activeTab === "general") node = renderGeneral();
   else if (activeTab === "output") node = renderOutput();
   else if (activeTab === "history") node = renderHistory();
+  else if (activeTab === "tts") node = renderTts();
   else if (activeTab === "meetings") node = renderMeetings();
   else node = renderLabs();
   pageRoot.appendChild(node);
@@ -1550,6 +1760,19 @@ GoftarAPI.onLlamaSetupProgress((p) => {
   if (el) el.textContent = llamaProgText;
 });
 
+GoftarAPI.onTtsState((st) => {
+  ttsState = st;
+  if (activeTab === "tts") renderPage();
+});
+
+GoftarAPI.onTtsDownloadProgress((p) => {
+  const mb = (p.downloaded_bytes / (1024 * 1024)).toFixed(1);
+  const tot = p.total_bytes ? (p.total_bytes / (1024 * 1024)).toFixed(1) : "?";
+  ttsDlText = `${p.stage}: ${mb} / ${tot} MB (${p.percent}%)`;
+  const el = document.getElementById("tts-dl-txt");
+  if (el) el.textContent = ttsDlText;
+});
+
 GoftarAPI.onDownloadProgress((p) => {
   const mbDone = (p.downloaded_bytes / (1024 * 1024)).toFixed(1);
   const mbTotal = p.total_bytes ? (p.total_bytes / (1024 * 1024)).toFixed(1) : "?";
@@ -1585,6 +1808,7 @@ async function init() {
   historyItems = hist;
   llamaStatus = llSt;
   systemLocale = sysLoc || "en";
+  ttsStatus = await GoftarAPI.getTtsStatus().catch(() => null);
 
   syncCustomFromConfig();
   applyLocaleDirection();

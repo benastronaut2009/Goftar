@@ -5,6 +5,7 @@ mod hotkey_hook;
 mod layer4;
 mod llama_runner;
 mod paste;
+mod tts;
 mod updater;
 
 use arboard::Clipboard;
@@ -73,6 +74,7 @@ struct AppState {
     download_cancel: Mutex<Option<Arc<AtomicBool>>>,
     llama: Arc<llama_runner::LlamaProcess>,
     audio_restore: Mutex<Option<audio_fx::AudioRestoreState>>,
+    tts_state: Arc<tts::TtsPlaybackState>,
 }
 
 #[derive(Clone, Serialize)]
@@ -682,6 +684,46 @@ fn preview_sound(preset: String, volume: u8) {
 }
 
 #[tauri::command]
+fn get_tts_status(app: tauri::AppHandle) -> tts::TtsStatus {
+    tts::get_tts_status(&app)
+}
+
+#[tauri::command]
+async fn install_piper_voice(app: tauri::AppHandle, voice_id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || tts::install_piper_voice(&app, &voice_id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn speak_text(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    text: String,
+) -> Result<(), String> {
+    let cfg = state
+        .config
+        .lock()
+        .map_err(|_| "خطا در قفل تنظیمات".to_string())?
+        .clone();
+    let tts_st = Arc::clone(&state.tts_state);
+    tauri::async_runtime::spawn_blocking(move || tts::synthesize_and_play(&app, &tts_st, &cfg, &text))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn stop_tts(app: tauri::AppHandle, state: State<'_, AppState>) {
+    state.tts_state.stop();
+    let _ = app.emit("tts-state", "idle");
+}
+
+#[tauri::command]
+fn save_tts_wav(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<String, String> {
+    tts::save_last_wav_to_downloads(&app, &state.tts_state)
+}
+
+#[tauri::command]
 fn delete_history_item(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -1118,6 +1160,7 @@ pub fn run() {
             download_cancel: Mutex::new(None),
             llama: Arc::new(llama_runner::LlamaProcess::new()),
             audio_restore: Mutex::new(None),
+            tts_state: Arc::new(tts::TtsPlaybackState::new()),
         })
         .setup(|app| {
             let loaded_cfg = load_config_from_disk(app.handle());
@@ -1266,6 +1309,11 @@ pub fn run() {
             get_history,
             get_system_locale,
             preview_sound,
+            get_tts_status,
+            install_piper_voice,
+            speak_text,
+            stop_tts,
+            save_tts_wav,
             delete_history_item,
             clear_history,
             copy_to_clipboard,

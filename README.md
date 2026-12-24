@@ -96,6 +96,7 @@ Hugging Face PyTorch checkpoints (`300 MB` – `6.2 GB`) are converted to memory
 * **Single-Key Hold-to-Talk & Custom Shortcut Builder:** Hold `AltRight` / `AltLeft` (like Hex) or bind any combination (`Ctrl+/`, `Shift+Alt+Space`, `F9`) via native Win32 `WH_KEYBOARD_LL` hook with `Esc` to cancel.
 * **Circular Dot-Matrix HUD:** Tiny 46px pure-black circular HUD with a real-time horizontal audio waveform, subtle turquoise processing implosion, and warm amber cancel burst.
 * **Liquid Glass UI (Dark & Light Modes):** Minimalist sidebar with custom Iranian architectural icons (Yazd Windcatcher, Persian Reed Pen, Archway, Shamseh Star, Esfahan Girih Tile), subtle Achaemenid frieze, full **Persian (RTL) / English (LTR)** support, and native titlebar color matching.
+* **Two-Way Persian Voice (Text-to-Speech):** Built-in **Voice (TTS)** tab & History read-aloud buttons powered by offline **Piper Persian (a_IR-amir/ganji/gyro MIT)** and **Google Gemini TTS** with speed control and .wav export.
 * **Vulkan Hardware Detection & Auto-Updater:** Enumerates true Vulkan devices directly via `ash` (auto-selecting discrete NVIDIA/AMD GPUs over iGPUs with CPU fallback) and checks GitHub Releases for updates when enabled.
 
 ---

@@ -70,6 +70,11 @@ pub struct GoftarConfig {
     pub layer4_model: String,
     pub layer4_mode: String,
     pub layer4_custom_prompt: String,
+    pub tts_engine: String,
+    pub tts_piper_voice: String,
+    pub tts_gemini_model: String,
+    pub tts_gemini_voice: String,
+    pub tts_speed: f32,
     pub custom_terms: Vec<CustomTerm>,
 }
 
@@ -111,6 +116,11 @@ impl Default for GoftarConfig {
             layer4_model: "qwen2.5:1.5b".to_string(),
             layer4_mode: "cleanup".to_string(),
             layer4_custom_prompt: String::new(),
+            tts_engine: "piper".to_string(),
+            tts_piper_voice: "fa_IR-amir-medium".to_string(),
+            tts_gemini_model: "gemini-2.5-flash-preview-tts".to_string(),
+            tts_gemini_voice: "Kore".to_string(),
+            tts_speed: 1.0,
             custom_terms: vec![CustomTerm {
                 from: "ریحسار".to_string(),
                 to: "restart".to_string(),
