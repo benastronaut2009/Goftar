@@ -236,3 +236,235 @@ impl StreamingSession {
         }
     }
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MeetingAudioSource {
+    Mic,
+    System,
+    Both,
+}
+
+pub struct MeetingStream {
+    stop_flag: Arc<AtomicBool>,
+    handle: Option<JoinHandle<Result<u64, String>>>,
+}
+
+fn pop_pause_chunk(
+    buf_arc: &Arc<Mutex<Vec<f32>>>,
+    cursor: &mut usize,
+    sample_rate: u32,
+) -> Result<Option<(u64, Vec<f32>)>, String> {
+    let min_split = (sample_rate as usize) * 6;
+    let max_chunk = (sample_rate as usize) * 12;
+    let win = ((sample_rate as usize) / 6).max(1600);
+
+    let buf = buf_arc.lock().map_err(|_| "قفل بافر صوتی".to_string())?;
+    let avail = buf.len().saturating_sub(*cursor);
+    if avail < min_split {
+        return Ok(None);
+    }
+    let search_from = *cursor + (sample_rate as usize) * 5;
+    let search_to = (*cursor + max_chunk).min(buf.len());
+    let mut best_pos = search_to;
+    let mut lowest_rms = f32::MAX;
+    let mut pos = search_from;
+    while pos + win <= search_to {
+        let energy: f32 = buf[pos..pos + win].iter().map(|s| s * s).sum();
+        let rms = (energy / win as f32).sqrt();
+        if rms < lowest_rms {
+            lowest_rms = rms;
+            best_pos = pos + win / 2;
+        }
+        pos += win / 2;
+    }
+    if lowest_rms < 0.016 || avail >= max_chunk {
+        let start_ms = ((*cursor as f64 / sample_rate as f64) * 1000.0).round() as u64;
+        let slice = buf[*cursor..best_pos].to_vec();
+        *cursor = best_pos;
+        Ok(Some((start_ms, slice)))
+    } else {
+        Ok(None)
+    }
+}
+
+impl MeetingStream {
+    pub fn start_with_source<F>(
+        device_name: Option<String>,
+        source: MeetingAudioSource,
+        engine: Arc<dyn Transcriber>,
+        on_segment: F,
+    ) -> Result<Self, String>
+    where
+        F: Fn(u64, String, String) + Send + Sync + 'static,
+    {
+        use crate::audio::{build_loopback_stream, open_loopback_device};
+
+        let stop_flag = Arc::new(AtomicBool::new(false));
+        let t_stop = Arc::clone(&stop_flag);
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
+
+        let handle = thread::Builder::new()
+            .name("goftar-meeting".into())
+            .stack_size(8 * 1024 * 1024)
+            .spawn(move || -> Result<u64, String> {
+                let want_mic = matches!(source, MeetingAudioSource::Mic | MeetingAudioSource::Both);
+                let want_sys = matches!(source, MeetingAudioSource::System | MeetingAudioSource::Both);
+
+                let mic_samples = Arc::new(Mutex::new(Vec::<f32>::with_capacity(48_000 * 30)));
+                let sys_samples = Arc::new(Mutex::new(Vec::<f32>::with_capacity(48_000 * 30)));
+
+                let mut mic_stream_opt: Option<(cpal::Stream, u32)> = None;
+                let mut sys_stream_opt: Option<(cpal::Stream, u32)> = None;
+
+                if want_mic {
+                    let dev = match open_input_device(device_name.as_deref()) {
+                        Ok(d) => d,
+                        Err(e) => {
+                            let _ = ready_tx.send(Err(e.clone()));
+                            return Err(e);
+                        }
+                    };
+                    let (st, sr) = match build_mono_stream_with_meter(&dev, Arc::clone(&mic_samples), None) {
+                        Ok(s) => s,
+                        Err(e) => {
+                            let _ = ready_tx.send(Err(e.clone()));
+                            return Err(e);
+                        }
+                    };
+                    if let Err(e) = st.play() {
+                        let msg = format!("خطا در شروع میکروفون: {e}");
+                        let _ = ready_tx.send(Err(msg.clone()));
+                        return Err(msg);
+                    }
+                    mic_stream_opt = Some((st, sr));
+                }
+
+                if want_sys {
+                    let dev = match open_loopback_device() {
+                        Ok(d) => d,
+                        Err(e) => {
+                            let _ = ready_tx.send(Err(e.clone()));
+                            return Err(e);
+                        }
+                    };
+                    let (st, sr) = match build_loopback_stream(&dev, Arc::clone(&sys_samples)) {
+                        Ok(s) => s,
+                        Err(e) => {
+                            let _ = ready_tx.send(Err(e.clone()));
+                            return Err(e);
+                        }
+                    };
+                    if let Err(e) = st.play() {
+                        let msg = format!("خطا در شروع ضبط صدای سیستم: {e}");
+                        let _ = ready_tx.send(Err(msg.clone()));
+                        return Err(msg);
+                    }
+                    sys_stream_opt = Some((st, sr));
+                }
+
+                let _ = ready_tx.send(Ok(()));
+
+                let mut mic_cursor: usize = 0;
+                let mut sys_cursor: usize = 0;
+                let mic_label = if source == MeetingAudioSource::Both { "شما" } else { "" };
+                let sys_label = if source == MeetingAudioSource::Both { "مهمان" } else { "سیستم" };
+
+                while !t_stop.load(Ordering::Relaxed) {
+                    thread::sleep(std::time::Duration::from_millis(220));
+                    if t_stop.load(Ordering::Relaxed) {
+                        break;
+                    }
+
+                    if let Some((_, sr)) = mic_stream_opt.as_ref() {
+                        if let Some((ts_ms, raw)) = pop_pause_chunk(&mic_samples, &mut mic_cursor, *sr)? {
+                            let pcm = prepare_for_whisper(&raw, *sr);
+                            if has_speech_energy(&pcm) {
+                                if let Ok(text) = engine.transcribe_chunk(&pcm, None) {
+                                    if !text.trim().is_empty() {
+                                        on_segment(ts_ms, mic_label.to_string(), text);
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if let Some((_, sr)) = sys_stream_opt.as_ref() {
+                        if let Some((ts_ms, raw)) = pop_pause_chunk(&sys_samples, &mut sys_cursor, *sr)? {
+                            let pcm = prepare_for_whisper(&raw, *sr);
+                            if has_speech_energy(&pcm) {
+                                if let Ok(text) = engine.transcribe_chunk(&pcm, None) {
+                                    if !text.trim().is_empty() {
+                                        on_segment(ts_ms, sys_label.to_string(), text);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                let mut max_dur_ms = 0u64;
+
+                if let Some((st, sr)) = mic_stream_opt.take() {
+                    drop(st);
+                    let (tail_raw, total_len) = {
+                        let buf = mic_samples.lock().map_err(|_| "قفل بافر صوتی".to_string())?;
+                        (buf[mic_cursor..].to_vec(), buf.len())
+                    };
+                    max_dur_ms = max_dur_ms.max(((total_len as f64 / sr as f64) * 1000.0).round() as u64);
+                    if !tail_raw.is_empty() {
+                        let ts_ms = ((mic_cursor as f64 / sr as f64) * 1000.0).round() as u64;
+                        let pcm = prepare_for_whisper(&tail_raw, sr);
+                        if has_speech_energy(&pcm) {
+                            if let Ok(text) = engine.transcribe(&pcm, None) {
+                                if !text.trim().is_empty() {
+                                    on_segment(ts_ms, mic_label.to_string(), text);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if let Some((st, sr)) = sys_stream_opt.take() {
+                    drop(st);
+                    let (tail_raw, total_len) = {
+                        let buf = sys_samples.lock().map_err(|_| "قفل بافر صوتی".to_string())?;
+                        (buf[sys_cursor..].to_vec(), buf.len())
+                    };
+                    max_dur_ms = max_dur_ms.max(((total_len as f64 / sr as f64) * 1000.0).round() as u64);
+                    if !tail_raw.is_empty() {
+                        let ts_ms = ((sys_cursor as f64 / sr as f64) * 1000.0).round() as u64;
+                        let pcm = prepare_for_whisper(&tail_raw, sr);
+                        if has_speech_energy(&pcm) {
+                            if let Ok(text) = engine.transcribe(&pcm, None) {
+                                if !text.trim().is_empty() {
+                                    on_segment(ts_ms, sys_label.to_string(), text);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Ok(max_dur_ms)
+            })
+            .map_err(|e| format!("خطا در ساخت ترد جلسه: {e}"))?;
+
+        match ready_rx.recv() {
+            Ok(Ok(())) => Ok(Self {
+                stop_flag,
+                handle: Some(handle),
+            }),
+            Ok(Err(e)) => Err(e),
+            Err(_) => Err("ترد جلسه غیرمنتظره بسته شد".to_string()),
+        }
+    }
+
+    pub fn stop(mut self) -> Result<u64, String> {
+        self.stop_flag.store(true, Ordering::Relaxed);
+        let handle = self
+            .handle
+            .take()
+            .ok_or_else(|| "جلسه قبلاً متوقف شده است".to_string())?;
+        handle
+            .join()
+            .map_err(|_| "خطا در پایان ترد جلسه".to_string())?
+    }
+}

@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <link rel="stylesheet" href="css/tokens.css" />
+  <style>
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: transparent; display: flex; align-items: center; justify-content: center;
+      font-family: var(--font-ui);
+    }
+    .prompt-pill {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      width: 294px; height: 42px; padding: 0 12px;
+      border-radius: 999px;
+      background: rgba(24, 25, 29, 0.94);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: #f3f5f8;
+      font-size: 11.5px;
+    }
+    .left { display: flex; align-items: center; gap: 8px; overflow: hidden; }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: #2dd4bf; flex-shrink: 0; }
+    .label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .acts { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
+    button {
+      border: none; border-radius: 999px; padding: 4px 10px;
+      font-family: inherit; font-size: 11px; cursor: pointer;
+    }
+    .btn-rec { background: rgba(45, 212, 191, 0.22); color: #2dd4bf; font-weight: 600; }
+    .btn-rec:hover { background: rgba(45, 212, 191, 0.34); }
+    .btn-no { background: rgba(255, 255, 255, 0.08); color: #9ca3af; }
+    .btn-no:hover { background: rgba(255, 255, 255, 0.15); color: #ffffff; }
+  </style>
+</head>
+<body>
+  <div class="prompt-pill">
+    <div class="left">
+      <span class="dot"></span>
+      <span class="label" id="prompt-text">ضبط جلسه؟</span>
+    </div>
+    <div class="acts">
+      <button class="btn-rec" id="btn-yes">شروع</button>
+      <button class="btn-no" id="btn-no">لغو</button>
+    </div>
+  </div>
+  <script type="module">
+    const { invoke } = window.__TAURI__.core;
+    const { listen } = window.__TAURI__.event;
+    let currentApp = "";
+
+    async function updatePrompt(appName) {
+      if (!appName) return;
+      currentApp = appName;
+      const cfg = await invoke("get_config").catch(() => null);
+      const isEn = cfg && cfg.ui_language === "en";
+      document.documentElement.dir = isEn ? "ltr" : "rtl";
+      document.getElementById("prompt-text").textContent = isEn
+        ? `Record ${currentApp}?`
+        : `ضبط جلسه ${currentApp}؟`;
+      document.getElementById("btn-yes").textContent = isEn ? "Record" : "شروع";
+      document.getElementById("btn-no").textContent = isEn ? "Cancel" : "لغو";
+    }
+
+    listen("meeting-prompt", (e) => updatePrompt(e.payload));
+    invoke("get_pending_meeting_prompt").then((p) => { if (p) updatePrompt(p); }).catch(() => {});
+
+    document.getElementById("btn-yes").onclick = () => {
+      invoke("accept_meeting_prompt", { appName: currentApp });
+    };
+    document.getElementById("btn-no").onclick = () => {
+      invoke("dismiss_meeting_prompt", { appName: currentApp });
+    };
+  </script>
+</body>
+</html>

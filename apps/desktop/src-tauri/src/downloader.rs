@@ -32,7 +32,7 @@ pub fn catalog() -> Vec<ModelCatalogItem> {
     vec![
         ModelCatalogItem {
             id: "fastconformer-fa-ctc-int8.onnx".to_string(),
-            title: "انویدیا فست‌کانفورمر فارسی (NVIDIA FastConformer INT8)".to_string(),
+            title: "FastConformer".to_string(),
             size_label: "~132 MB".to_string(),
             wer_label: "سرعت فوق‌العاده زیر ۰.۱ ثانیه · خطا: 2.65%".to_string(),
             license_label: "CC BY 4.0 (NVIDIA NeMo)".to_string(),
@@ -44,7 +44,7 @@ pub fn catalog() -> Vec<ModelCatalogItem> {
         },
         ModelCatalogItem {
             id: "ggml-taraneh-wbase-q8_0.bin".to_string(),
-            title: "ترانه پایه (Taraneh-WBase Q8_0)".to_string(),
+            title: "ترانه".to_string(),
             size_label: "~77 MB".to_string(),
             wer_label: "خطا: 7.88% · بسیار سبک".to_string(),
             license_label: "MIT".to_string(),
@@ -53,7 +53,7 @@ pub fn catalog() -> Vec<ModelCatalogItem> {
         },
         ModelCatalogItem {
             id: "ggml-whisper-large-v3-turbo-persian-q5_0.bin".to_string(),
-            title: "ویسپر توربو فارسی (Givia V3-Turbo Q5_0)".to_string(),
+            title: "توربو فارسی".to_string(),
             size_label: "~560 MB".to_string(),
             wer_label: "۴ برابر سریع‌تر · محاوره‌ای".to_string(),
             license_label: "CC BY 4.0".to_string(),
@@ -62,7 +62,7 @@ pub fn catalog() -> Vec<ModelCatalogItem> {
         },
         ModelCatalogItem {
             id: "ggml-taraneh-wmedium-q5_0.bin".to_string(),
-            title: "ترانه متوسط (Taraneh-WMedium Q5_0)".to_string(),
+            title: "ترانه".to_string(),
             size_label: "~530 MB".to_string(),
             wer_label: "خطا: 5.21% · متعادل".to_string(),
             license_label: "MIT".to_string(),
@@ -71,7 +71,7 @@ pub fn catalog() -> Vec<ModelCatalogItem> {
         },
         ModelCatalogItem {
             id: "ggml-taraneh-wlarge-q5_0.bin".to_string(),
-            title: "ترانه بزرگ (Taraneh-WLarge Q5_0)".to_string(),
+            title: "ترانه".to_string(),
             size_label: "~1.08 GB".to_string(),
             wer_label: "خطا: 3.86% · بالاترین دقت".to_string(),
             license_label: "MIT".to_string(),

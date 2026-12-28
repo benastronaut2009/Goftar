@@ -127,29 +127,11 @@ pub fn detect_hardware() -> SystemHardware {
     let recommended_gpu_index = best_gpu.map(|g| g.index).unwrap_or(0);
 
     let (recommended_model, recommendation_reason) = if best_vram >= 5500 && total_ram_gb >= 11.5 {
-        (
-            "ggml-taraneh-wlarge-q5_0.bin".to_string(),
-            format!(
-                "سیستم قدرتمند شناسایی شد ({:.1} GB RAM و گرافیک {} MB VRAM) — بالاترین دقت با Taraneh-WLarge",
-                total_ram_gb, best_vram
-            ),
-        )
+        ("ggml-taraneh-wlarge-q5_0.bin".to_string(), "strong".to_string())
     } else if best_vram >= 3500 || total_ram_gb >= 7.5 {
-        (
-            "ggml-taraneh-wmedium-q5_0.bin".to_string(),
-            format!(
-                "سیستم متعادل شناسایی شد ({:.1} GB RAM) — بهترین تعادل سرعت و دقت با Taraneh-WMedium",
-                total_ram_gb
-            ),
-        )
+        ("ggml-taraneh-wmedium-q5_0.bin".to_string(), "balanced".to_string())
     } else {
-        (
-            "ggml-taraneh-wbase-q8_0.bin".to_string(),
-            format!(
-                "سیستم سبک ({:.1} GB RAM) — بهترین سرعت و سبکی با Taraneh-WBase",
-                total_ram_gb
-            ),
-        )
+        ("ggml-taraneh-wbase-q8_0.bin".to_string(), "light".to_string())
     };
 
     SystemHardware {

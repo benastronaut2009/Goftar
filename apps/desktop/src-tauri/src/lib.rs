@@ -4,6 +4,9 @@ mod hardware;
 mod hotkey_hook;
 mod layer4;
 mod llama_runner;
+mod media;
+mod meetings;
+mod mic_watch;
 mod paste;
 mod tts;
 mod updater;
@@ -75,6 +78,10 @@ struct AppState {
     llama: Arc<llama_runner::LlamaProcess>,
     audio_restore: Mutex<Option<audio_fx::AudioRestoreState>>,
     tts_state: Arc<tts::TtsPlaybackState>,
+    media_cancel: Mutex<Option<Arc<AtomicBool>>>,
+    meetings: meetings::MeetingsState,
+    dismissed_call_app: Mutex<Option<String>>,
+    pending_call_app: Mutex<Option<String>>,
 }
 
 #[derive(Clone, Serialize)]
@@ -724,6 +731,347 @@ fn save_tts_wav(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<Str
 }
 
 #[tauri::command]
+fn get_media_tools_status(app: tauri::AppHandle) -> media::MediaToolsStatus {
+    media::get_tools_status(&app)
+}
+
+#[tauri::command]
+async fn install_media_tools(app: tauri::AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || media::install_media_tools(&app))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn pick_media_file() -> Option<String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        rfd::FileDialog::new()
+            .add_filter(
+                "Audio & Video",
+                &["mp3", "wav", "m4a", "ogg", "opus", "flac", "mp4", "mkv", "mov", "webm", "avi"],
+            )
+            .pick_file()
+            .map(|p| p.to_string_lossy().to_string())
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+#[tauri::command]
+async fn transcribe_media_source(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    source: String,
+) -> Result<media::MediaResult, String> {
+    let cfg = state
+        .config
+        .lock()
+        .map_err(|_| "خطا در قفل تنظیمات".to_string())?
+        .clone();
+    let engine = get_or_load_transcriber(&app, &cfg.model_name, cfg.use_gpu, cfg.gpu_device).await?;
+
+    let cancel_flag = Arc::new(AtomicBool::new(false));
+    if let Ok(mut g) = state.media_cancel.lock() {
+        if let Some(old) = g.take() {
+            old.store(true, Ordering::Relaxed);
+        }
+        *g = Some(Arc::clone(&cancel_flag));
+    }
+
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        media::transcribe_media_source(&app_clone, engine, &cfg, &source, cancel_flag)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn cancel_media_transcription(state: State<'_, AppState>) {
+    if let Ok(mut g) = state.media_cancel.lock() {
+        if let Some(flag) = g.take() {
+            flag.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+#[tauri::command]
+fn save_media_output(app: tauri::AppHandle, ext: String, content: String) -> Result<String, String> {
+    media::save_text_file_to_downloads(&app, &ext, &content)
+}
+
+#[tauri::command]
+fn get_meetings(state: State<'_, AppState>) -> Result<Vec<meetings::MeetingRecord>, String> {
+    state
+        .meetings
+        .list
+        .lock()
+        .map(|g| g.clone())
+        .map_err(|_| "خطا در خواندن جلسات".to_string())
+}
+
+#[tauri::command]
+async fn start_meeting(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    title: String,
+    source: String,
+) -> Result<meetings::MeetingRecord, String> {
+    use goftar_core::streaming::MeetingAudioSource;
+
+    let cfg = state.config.lock().map_err(|_| "قفل تنظیمات".to_string())?.clone();
+    let audio_src = match source.as_str() {
+        "system" => MeetingAudioSource::System,
+        "both" => MeetingAudioSource::Both,
+        _ => MeetingAudioSource::Mic,
+    };
+
+    if matches!(audio_src, MeetingAudioSource::Mic | MeetingAudioSource::Both) && !cfg.mic_enabled {
+        return Err("میکروفون به صورت دستی خاموش شده است (برای ضبط صدای کامپیوتر گزینه صدای سیستم را انتخاب کنید)".to_string());
+    }
+    if state.meetings.active.lock().map_err(|_| "قفل جلسه".to_string())?.is_some() {
+        return Err("یک جلسه در حال ضبط است".to_string());
+    }
+    let engine = get_or_load_transcriber(&app, &cfg.model_name, cfg.use_gpu, cfg.gpu_device).await?;
+    let ts = now_millis();
+    let rec = meetings::MeetingRecord {
+        id: ts,
+        title: if title.trim().is_empty() { "جلسه بدون عنوان".to_string() } else { title.trim().to_string() },
+        created_at_ms: ts,
+        duration_ms: 0,
+        segments: Vec::new(),
+        summary: String::new(),
+    };
+
+    let app_seg = app.clone();
+    let cfg_opts = cfg.persian_options();
+    let stream = goftar_core::streaming::MeetingStream::start_with_source(
+        cfg.input_device,
+        audio_src,
+        engine,
+        move |offset_ms, speaker, raw| {
+            let processed = process_persian_with_options(&raw, &cfg_opts);
+            if processed.trim().is_empty() {
+                return;
+            }
+            let seg = meetings::MeetingSegment {
+                offset_ms,
+                speaker,
+                text: processed,
+            };
+            let st = app_seg.state::<AppState>();
+            if let Ok(mut act) = st.meetings.active.lock() {
+                if let Some(a) = act.as_mut() {
+                    a.record.segments.push(seg.clone());
+                }
+            }
+            let _ = app_seg.emit("meeting-segment", seg);
+        },
+    )?;
+
+    if let Ok(mut act) = state.meetings.active.lock() {
+        *act = Some(meetings::ActiveMeeting {
+            record: rec.clone(),
+            stream: Some(stream),
+        });
+    }
+    Ok(rec)
+}
+
+#[tauri::command]
+async fn stop_meeting(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<meetings::MeetingRecord, String> {
+    let stream = {
+        let mut act = state.meetings.active.lock().map_err(|_| "قفل جلسه".to_string())?;
+        let Some(a) = act.as_mut() else {
+            return Err("هیچ جلسه فعالی وجود ندارد".to_string());
+        };
+        a.stream.take()
+    };
+
+    let dur = if let Some(st) = stream {
+        tauri::async_runtime::spawn_blocking(move || st.stop())
+            .await
+            .map_err(|e| e.to_string())??
+    } else {
+        0
+    };
+
+    let finished = {
+        let mut act = state.meetings.active.lock().map_err(|_| "قفل جلسه".to_string())?;
+        let Some(mut a) = act.take() else {
+            return Err("جلسه پیدا نشد".to_string());
+        };
+        a.record.duration_ms = dur;
+        a.record
+    };
+
+    let updated = {
+        let mut list = state.meetings.list.lock().map_err(|_| "قفل لیست جلسات".to_string())?;
+        list.insert(0, finished.clone());
+        list.clone()
+    };
+    let _ = meetings::save_meetings(&app, &updated);
+    let _ = app.emit("meetings-updated", updated);
+    Ok(finished)
+}
+
+#[tauri::command]
+fn delete_meeting(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    id: u64,
+) -> Result<Vec<meetings::MeetingRecord>, String> {
+    let updated = {
+        let mut list = state.meetings.list.lock().map_err(|_| "قفل لیست".to_string())?;
+        list.retain(|m| m.id != id);
+        list.clone()
+    };
+    meetings::save_meetings(&app, &updated)?;
+    let _ = app.emit("meetings-updated", updated.clone());
+    Ok(updated)
+}
+
+#[tauri::command]
+async fn summarize_meeting(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    id: u64,
+) -> Result<meetings::MeetingRecord, String> {
+    let cfg = state.config.lock().map_err(|_| "قفل تنظیمات".to_string())?.clone();
+    if cfg.layer4_provider == "builtin_llama" {
+        let proc_l = Arc::clone(&state.llama);
+        let app_l = app.clone();
+        tauri::async_runtime::spawn_blocking(move || llama_runner::ensure_server_running(&app_l, &proc_l))
+            .await
+            .map_err(|e| e.to_string())??;
+    }
+
+    let target = {
+        let list = state.meetings.list.lock().map_err(|_| "قفل لیست".to_string())?;
+        list.iter().find(|m| m.id == id).cloned().ok_or_else(|| "جلسه پیدا نشد".to_string())?
+    };
+
+    let cfg_c = cfg.clone();
+    let rec_c = target.clone();
+    let summary = tauri::async_runtime::spawn_blocking(move || {
+        meetings::summarize_meeting_with_ai(&cfg_c, &rec_c)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    let (updated_rec, updated_list) = {
+        let mut list = state.meetings.list.lock().map_err(|_| "قفل لیست".to_string())?;
+        if let Some(m) = list.iter_mut().find(|m| m.id == id) {
+            m.summary = summary;
+        }
+        let rec = list.iter().find(|m| m.id == id).cloned().unwrap();
+        (rec, list.clone())
+    };
+    meetings::save_meetings(&app, &updated_list)?;
+    let _ = app.emit("meetings-updated", updated_list);
+    Ok(updated_rec)
+}
+
+#[cfg(windows)]
+fn strip_meeting_hud_border() {
+    use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
+    use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW;
+    let title: Vec<u16> = "Goftar Meeting Prompt\0".encode_utf16().collect();
+    unsafe {
+        let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
+        if !hwnd.is_null() {
+            let no_round: u32 = 1;
+            let no_border: u32 = 0xFFFFFFFE;
+            let no_backdrop: u32 = 1;
+            let _ = DwmSetWindowAttribute(hwnd, 33, &no_round as *const u32 as *const _, 4);
+            let _ = DwmSetWindowAttribute(hwnd, 34, &no_border as *const u32 as *const _, 4);
+            let _ = DwmSetWindowAttribute(hwnd, 38, &no_backdrop as *const u32 as *const _, 4);
+        }
+    }
+}
+
+fn position_meeting_hud_top(win: &tauri::WebviewWindow) {
+    if let Ok(Some(monitor)) = win.current_monitor() {
+        let mon_pos = monitor.position();
+        let mon_size = monitor.size();
+        if let Ok(win_size) = win.outer_size() {
+            let x = mon_pos.x + (mon_size.width as i32 - win_size.width as i32) / 2;
+            let y = mon_pos.y + 18;
+            let _ = win.set_position(PhysicalPosition::new(x, y));
+        }
+    }
+}
+
+#[tauri::command]
+fn get_pending_meeting_prompt(state: State<'_, AppState>) -> Option<String> {
+    state.pending_call_app.lock().ok().and_then(|g| g.clone())
+}
+
+#[tauri::command]
+fn dismiss_meeting_prompt(app: tauri::AppHandle, state: State<'_, AppState>, app_name: String) {
+    let resolved = if app_name.trim().is_empty() {
+        state.pending_call_app.lock().ok().and_then(|g| g.clone()).unwrap_or_default()
+    } else {
+        app_name
+    };
+    if !resolved.is_empty() {
+        if let Ok(mut g) = state.dismissed_call_app.lock() {
+            *g = Some(resolved);
+        }
+    }
+    if let Ok(mut p) = state.pending_call_app.lock() {
+        *p = None;
+    }
+    if let Some(w) = app.get_webview_window("meeting_hud") {
+        let _ = w.hide();
+    }
+}
+
+#[tauri::command]
+async fn accept_meeting_prompt(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    app_name: String,
+) -> Result<(), String> {
+    let resolved = if app_name.trim().is_empty() {
+        state
+            .pending_call_app
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+            .unwrap_or_else(|| "Meeting".to_string())
+    } else {
+        app_name
+    };
+    if let Ok(mut g) = state.dismissed_call_app.lock() {
+        *g = Some(resolved.clone());
+    }
+    if let Ok(mut p) = state.pending_call_app.lock() {
+        *p = None;
+    }
+    if let Some(w) = app.get_webview_window("meeting_hud") {
+        let _ = w.hide();
+    }
+    let _ = start_meeting(app.clone(), state, resolved, "both".to_string()).await?;
+    let _ = app.emit("meeting-auto-started", ());
+    Ok(())
+}
+
+#[tauri::command]
+fn export_meeting_md(app: tauri::AppHandle, state: State<'_, AppState>, id: u64) -> Result<String, String> {
+    let rec = {
+        let list = state.meetings.list.lock().map_err(|_| "قفل لیست".to_string())?;
+        list.iter().find(|m| m.id == id).cloned().ok_or_else(|| "جلسه پیدا نشد".to_string())?
+    };
+    let md = meetings::format_meeting_markdown(&rec);
+    media::save_text_file_to_downloads(&app, "md", &md)
+}
+
+#[tauri::command]
 fn delete_history_item(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -1161,9 +1509,14 @@ pub fn run() {
             llama: Arc::new(llama_runner::LlamaProcess::new()),
             audio_restore: Mutex::new(None),
             tts_state: Arc::new(tts::TtsPlaybackState::new()),
+            media_cancel: Mutex::new(None),
+            meetings: meetings::MeetingsState::new(),
+            dismissed_call_app: Mutex::new(None),
+            pending_call_app: Mutex::new(None),
         })
         .setup(|app| {
             let loaded_cfg = load_config_from_disk(app.handle());
+            if let Ok(mut mg) = app.state::<AppState>().meetings.list.lock() { *mg = meetings::load_meetings(app.handle()); }
             let mut loaded_hist = load_history_from_disk(app.handle());
             if prune_history_vec(&mut loaded_hist, &loaded_cfg.history_retention) {
                 let _ = save_history_to_disk(app.handle(), &loaded_hist);
@@ -1257,6 +1610,62 @@ pub fn run() {
                 }
             });
 
+            // پایش پس‌زمینه برای تشخیص باز شدن میکروفون در Chrome / Discord / Telegram
+            let watch_app = app.handle().clone();
+            std::thread::spawn(move || {
+                let mut currently_prompted: Option<String> = None;
+                loop {
+                    std::thread::sleep(std::time::Duration::from_millis(2400));
+                    let st = watch_app.state::<AppState>();
+                    let auto_detect = st.config.lock().map(|c| c.meeting_auto_detect).unwrap_or(true);
+                    let dictating = st.session.lock().map(|s| s.is_some()).unwrap_or(false);
+                    let in_meeting = st.meetings.active.lock().map(|m| m.is_some()).unwrap_or(false);
+
+                    if !auto_detect || dictating || in_meeting {
+                        if currently_prompted.is_some() {
+                            currently_prompted = None;
+                            if let Some(w) = watch_app.get_webview_window("meeting_hud") {
+                                let _ = w.hide();
+                            }
+                        }
+                        continue;
+                    }
+
+                    match mic_watch::detect_external_mic_app() {
+                        Some(app_name) => {
+                            let is_dismissed = st
+                                .dismissed_call_app
+                                .lock()
+                                .ok()
+                                .and_then(|g| g.clone())
+                                .is_some_and(|d| d == app_name);
+                            if !is_dismissed && currently_prompted.as_deref() != Some(&app_name) {
+                                if let Ok(mut p) = st.pending_call_app.lock() { *p = Some(app_name.clone()); }
+                                currently_prompted = Some(app_name.clone());
+                                if let Some(w) = watch_app.get_webview_window("meeting_hud") {
+                                    #[cfg(windows)]
+                                    strip_meeting_hud_border();
+                                    position_meeting_hud_top(&w);
+                                    let _ = w.show();
+                                    let _ = watch_app.emit("meeting-prompt", app_name);
+                                }
+                            }
+                        }
+                        None => {
+                            if let Ok(mut g) = st.dismissed_call_app.lock() {
+                                *g = None;
+                            }
+                            if currently_prompted.is_some() {
+                                currently_prompted = None;
+                                if let Some(w) = watch_app.get_webview_window("meeting_hud") {
+                                    let _ = w.hide();
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -1314,6 +1723,21 @@ pub fn run() {
             speak_text,
             stop_tts,
             save_tts_wav,
+            get_media_tools_status,
+            install_media_tools,
+            pick_media_file,
+            transcribe_media_source,
+            cancel_media_transcription,
+            save_media_output,
+            get_meetings,
+            start_meeting,
+            stop_meeting,
+            delete_meeting,
+            summarize_meeting,
+            export_meeting_md,
+            get_pending_meeting_prompt,
+            dismiss_meeting_prompt,
+            accept_meeting_prompt,
             delete_history_item,
             clear_history,
             copy_to_clipboard,

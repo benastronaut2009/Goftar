@@ -95,6 +95,59 @@ pub(crate) fn build_mono_stream_with_meter(
     Ok((stream, sample_rate))
 }
 
+pub(crate) fn open_loopback_device() -> Result<cpal::Device, String> {
+    let host = cpal::default_host();
+    host.default_output_device()
+        .ok_or_else(|| "هیچ خروجی صوتی (اسپیکر/هدفون) برای ضبط صدای سیستم پیدا نشد".to_string())
+}
+
+pub(crate) fn build_loopback_stream(
+    device: &cpal::Device,
+    samples_writer: Arc<Mutex<Vec<f32>>>,
+) -> Result<(cpal::Stream, u32), String> {
+    let supported = device
+        .default_output_config()
+        .map_err(|e| format!("خطا در خواندن تنظیمات خروجی سیستم: {e}"))?;
+
+    let sample_rate = supported.sample_rate();
+    let channels = supported.channels() as usize;
+    let sample_format = supported.sample_format();
+    let config: cpal::StreamConfig = supported.into();
+    let err_fn = |err| eprintln!("cpal loopback stream error: {err}");
+
+    let stream = match sample_format {
+        cpal::SampleFormat::F32 => device.build_input_stream(
+            &config,
+            move |data: &[f32], _| push_mono_f32(data, channels, &samples_writer, None),
+            err_fn,
+            None,
+        ),
+        cpal::SampleFormat::I16 => device.build_input_stream(
+            &config,
+            move |data: &[i16], _| {
+                let converted: Vec<f32> = data.iter().map(|&s| s as f32 / 32768.0).collect();
+                push_mono_f32(&converted, channels, &samples_writer, None);
+            },
+            err_fn,
+            None,
+        ),
+        cpal::SampleFormat::U16 => device.build_input_stream(
+            &config,
+            move |data: &[u16], _| {
+                let converted: Vec<f32> =
+                    data.iter().map(|&s| (s as f32 - 32768.0) / 32768.0).collect();
+                push_mono_f32(&converted, channels, &samples_writer, None);
+            },
+            err_fn,
+            None,
+        ),
+        other => return Err(format!("فرمت صدای پشتیبانی‌نشده: {other:?}")),
+    }
+    .map_err(|e| format!("خطا در باز کردن ضبط صدای سیستم (Loopback): {e}"))?;
+
+    Ok((stream, sample_rate))
+}
+
 impl MicRecorder {
     pub fn start() -> Result<Self, String> {
         Self::start_with_device(None)
