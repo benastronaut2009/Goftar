@@ -1,7 +1,6 @@
 pub mod mel;
 
-use crate::persian::auto_punct::SHORT_PAUSE_MARK;
-use crate::stt::{split_on_pauses, split_pcm_by_real_pauses, Transcriber};
+use crate::stt::{split_on_pauses, Transcriber};
 use mel::NemoMelExtractor;
 use ort::session::{builder::GraphOptimizationLevel, Session};
 use ort::value::Tensor;
@@ -143,36 +142,19 @@ impl Transcriber for OnnxFastConformerTranscriber {
         chunk: &[f32],
         _prompt_hint: Option<&str>,
     ) -> Result<String, String> {
-        let sub_chunks = split_pcm_by_real_pauses(chunk);
-        let mut out = String::new();
-        let mut pending_sep = ' ';
-
-        for (sub, sep_after) in sub_chunks {
-            let text = self.run_single_ctc(sub)?;
-            if !text.is_empty() {
-                if !out.is_empty() {
-                    out.push(pending_sep);
-                }
-                out.push_str(&text);
-                pending_sep = sep_after;
-            }
-        }
-        Ok(out)
+        self.run_single_ctc(chunk)
     }
 
     fn transcribe(&self, audio_pcm_16khz: &[f32], prompt_hint: Option<&str>) -> Result<String, String> {
         let chunks = split_on_pauses(audio_pcm_16khz);
-        let mut out = String::new();
+        let mut parts = Vec::with_capacity(chunks.len());
 
         for chunk in chunks {
             let text = self.transcribe_chunk(chunk, prompt_hint)?;
             if !text.is_empty() {
-                if !out.is_empty() {
-                    out.push(SHORT_PAUSE_MARK);
-                }
-                out.push_str(&text);
+                parts.push(text);
             }
         }
-        Ok(out)
+        Ok(parts.join(" "))
     }
 }

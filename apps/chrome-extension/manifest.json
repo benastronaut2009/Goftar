@@ -1,0 +1,29 @@
+{
+  "manifest_version": 3,
+  "name": "گفتار | Goftar Companion",
+  "version": "0.1.1",
+  "description": "ارسال سریع ویدیوهای یوتیوب، خوانش صوتی متن و ویرایشگر پارسی سره با برنامه محلی گفتار",
+  "icons": {
+    "32": "icons/icon32.png",
+    "128": "icons/icon128.png"
+  },
+  "permissions": ["activeTab", "contextMenus", "cookies"],
+  "host_permissions": [
+    "http://127.0.0.1:18433/*",
+    "https://*.youtube.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "گفتار | Goftar"
+  },
+  "content_scripts": [
+    {
+      "matches": ["*://www.youtube.com/*", "*://m.youtube.com/*"],
+      "js": ["youtube.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

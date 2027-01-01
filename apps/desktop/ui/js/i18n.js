@@ -1,10 +1,20 @@
+// آیکون‌های سایدبار جدا شده‌اند تا هر زمان آیکون‌های طراحی‌شده خودت را بفرستی در ۵ ثانیه جایگزین شوند
+export const SIDEBAR_ICONS = {
+  dictate: `<span class="nav-icon nav-icon-mask" style="-webkit-mask-image:url('icons/nav-dictate.png');mask-image:url('icons/nav-dictate.png');"></span>`,
+  tts: `<span class="nav-icon nav-icon-mask" style="-webkit-mask-image:url('icons/nav-tts.png');mask-image:url('icons/nav-tts.png');"></span>`,
+  media: `<span class="nav-icon nav-icon-mask" style="-webkit-mask-image:url('icons/nav-media.png');mask-image:url('icons/nav-media.png');"></span>`,
+  meetings: `<span class="nav-icon nav-icon-mask" style="-webkit-mask-image:url('icons/nav-meetings.png');mask-image:url('icons/nav-meetings.png');"></span>`,
+  settings: `<span class="nav-icon nav-icon-mask" style="-webkit-mask-image:url('icons/nav-settings.png');mask-image:url('icons/nav-settings.png');"></span>`,
+  lotus: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4c-2.2 3-2.2 7 0 11 2.2-4 2.2-8 0-11z"/><path d="M12 15c-3.5-1.2-6.2-4-7-8 3.2.8 5.6 3.5 7 8z"/><path d="M12 15c3.5-1.2 6.2-4 7-8-3.2.8-5.6 3.5-7 8z"/><path d="M5 18h14M7.5 20.5h9"/></svg>`,
+};
+
 export const ICONS = {
   general: `<svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 20.5h15M6.5 20.5V9.5l5.5-3.2 5.5 3.2v11"/><path d="M6.5 9.5h11M9 20.5V9.5M12 20.5V9.5M15 20.5V9.5M10.5 20.5v-3.5a1.5 1.5 0 0 1 3 0v3.5M12 6.3V3.2M9.8 4.4h4.4"/></svg>`,
   output: `<svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M20 4c-5 .4-9.5 3.4-12.3 8.2L5 19l6.8-2.7C16.6 13.5 19.6 9 20 4z"/><path d="M5 19l6.2-6.2M13.5 7.5l3 3M4 20.5c3.5 0 6.5-.4 9-1.2"/></svg>`,
   history: `<svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 20.5h17M5.5 20.5V5.5h13v15"/><path d="M8 20.5v-7.2c0-2.8 1.8-4.8 4-5.8 2.2 1 4 3 4 5.8v7.2"/><path d="M10.2 20.5v-5.5c0-1.4.8-2.3 1.8-2.8 1 .5 1.8 1.4 1.8 2.8v5.5"/></svg>`,
-  tts: `<svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2.5 9 2.5 15 6 15 11 19 11 5"/><path d="M15.2 8.8a5 5 0 0 1 0 6.4M18.2 5.8a9 9 0 0 1 0 12.4"/></svg>`,
-  media: `<svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2.5"/><polygon points="10 9.5 15.5 12 10 14.5 10 9.5" fill="currentColor" stroke="none"/><path d="M7 5v14M17 5v14"/></svg>`,
-  meetings: `<svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="1"/><rect x="6" y="6" width="12" height="12" rx="1" transform="rotate(45 12 12)"/><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="0.8" fill="currentColor"/></svg>`,
+  tts: `<span class="nav-icon nav-icon-mask" style="-webkit-mask-image:url('icons/nav-tts.png');mask-image:url('icons/nav-tts.png');"></span>`,
+  media: `<span class="nav-icon nav-icon-mask" style="-webkit-mask-image:url('icons/nav-media.png');mask-image:url('icons/nav-media.png');"></span>`,
+  meetings: `<span class="nav-icon nav-icon-mask" style="-webkit-mask-image:url('icons/nav-meetings.png');mask-image:url('icons/nav-meetings.png');"></span>`,
   labs: `<svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l6.5 3.7v7.5L12 18l-6.5-3.8V6.7L12 3z"/><path d="M12 3v15M5.5 6.7l13 7.5M18.5 6.7l-13 7.5"/><circle cx="12" cy="10.5" r="2.1" fill="var(--bg-sidebar)"/></svg>`,
   shamsehWatermark: `<svg class="shamseh-bg" viewBox="0 0 200 200" fill="none" stroke="currentColor" stroke-width="1.1"><rect x="40" y="40" width="120" height="120" rx="6"/><rect x="40" y="40" width="120" height="120" rx="6" transform="rotate(45 100 100)"/><rect x="62" y="62" width="76" height="76" rx="4" transform="rotate(22.5 100 100)"/><circle cx="100" cy="100" r="24"/></svg>`,
   modelEmblemWm: `<svg class="model-card-wm" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="3"><rect x="34" y="34" width="32" height="32"/><path d="M50 14v72M14 50h72M24 24l18 18M76 24L58 42M24 76l18-18M76 76L58 58"/></svg>`,
@@ -16,6 +26,8 @@ export const ICONS = {
   chevronSideFa: `<svg class="picker-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4L6 8l4 4"/></svg>`,
   chevronDown: `<svg class="picker-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg>`,
   trash: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>`,
+  downloadIcon: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><polyline points="7 11 12 16 17 11"/><line x1="5" y1="20" x2="19" y2="20"/></svg>`,
+  editIcon: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/></svg>`,
   speakerBtn: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2.5 9 2.5 15 6 15 11 19 11 5"/><path d="M15.5 8.5a4.5 4.5 0 0 1 0 7"/></svg>`,
   // آیکون‌های بین‌المللی ردیف‌ها
   rKeyboard: `<svg class="row-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/></svg>`,
@@ -46,11 +58,11 @@ export const ICONS = {
 
 export const TEXT = {
   fa: {
-    navGeneral: "عمومی",
+    navDictate: "گفتار", navSettings: "تنظیمات", heroTagDictate: "تو بگو، گفتار می‌نویسه", heroTagVoice: "تو بنویس، گفتار می‌خونه", heroTapBtn: "دکمه را فشار دهید تا گفتار کار کند", heroVoicePh: "متن را اینجا بنویسید، پیست کنید یا با میکروفون بگویید", mediaEmptyOut: "خروجی متن و زیرنویس SRT اینجا نمایش داده می‌شود", meetRenamePh: "نام جدید جلسه", meetRenameSave: "ذخیره نام", mediaDropTitle: "فایل صوتی یا ویدیویی را اینجا رها کنید یا کلیک کنید", mediaDropSub: "پشتیبانی از فرمت‌های صوتی و تصویری", mediaUrlLabel: "لینک یوتیوب یا سایت‌های دیگر", heroPh: "دکمه را فشار دهید تا گفتار کار کند", tabGeneral: "عمومی", tabAudio: "صدا", tabOutput: "متن و خروجی", tabLabs: "مدل‌ها و هوش مصنوعی", tabHistory: "تاریخچه", lotusPure: "پارسی سره", lotusSelf: "حذف من‌من", lotusTech: "اصطلاحات انگلیسی", lotusNums: "تبدیل اعداد", lotusZwnj: "نیم‌فاصله", navGeneral: "عمومی",
     navOutput: "خروجی",
     navHistory: "تاریخچه",
-    navTts: "گوینده",
-    navMedia: "رسانه و زیرنویس",
+    navTts: "خوانش",
+    navMedia: "رسانه",
     navMeetings: "جلسات",
     navLabs: "مدل‌ها و آزمایشگاه",
     searchSettingsPh: "جستجو در تنظیمات",
@@ -138,7 +150,7 @@ export const TEXT = {
     gpuEnable: "شتاب‌دهنده سخت‌افزاری GPU",
     gpuEnableSub: "افزایش سرعت روی کارت‌های گرافیک سازگار",
     gpuDevice: "کارت گرافیک پردازش",
-    gpuSub: "کارت گرافیک مورد استفاده برای پردازش محلی",
+    gpuAutoStrongest: "خودکار بر اساس قوی‌ترین کارت گرافیک", gpuSub: "کارت گرافیک مورد استفاده برای پردازش محلی",
     autoUpdate: "بررسی خودکار آپدیت‌ها",
     autoUpdateSub: "چک کردن نسخه جدید از گیت‌هاب هنگام باز شدن برنامه",
     checkUpdateBtn: "بررسی آپدیت",
@@ -196,7 +208,7 @@ export const TEXT = {
     dictHead: "دیکشنری شخصی",
     dictSideHint: "جایگزینی خودکار",
     addRule: "+ افزودن قانون",
-    sandboxHead: "آزمایشگاه زنده متن فارسی",
+    ppEditorHead: "ویرایشگر تعاملی پارسی سره", ppEditorHint: "روی واژه‌های خط‌چین‌دار کلیک کنید", ppModeEdit: "ویرایش متن", ppModeReview: "بازبینی پارسی سره", ppReplaceAll: "تبدیل همه", ppKeepOrig: "نگه‌داشتن اصل واژه", ppCountWords: "واژه قابل جایگزینی", ppSendEditor: "ویرایش پارسی سره", sandboxHead: "آزمایشگاه زنده متن فارسی",
     sandboxSideHint: "پیش‌نمایش زنده",
     tryLabel: "تست",
     searchHistory: "جستجو در تاریخچه",
@@ -281,11 +293,11 @@ export const TEXT = {
     strengthTurbo: "۴× سریع‌تر"
   },
   en: {
-    navGeneral: "General",
+    navDictate: "Dictate", navSettings: "Settings", heroTagDictate: "تو بگو، گفتار می‌نویسه", heroTagVoice: "تو بنویس، گفتار می‌خونه", heroTapBtn: "Tap the button to dictate", heroVoicePh: "Type, paste, or dictate Persian or English text here", mediaEmptyOut: "Transcribed text and SRT subtitles will appear here", meetRenamePh: "New meeting title", meetRenameSave: "Save title", mediaDropTitle: "Drag file here or click to browse", mediaDropSub: "Supports audio and video files", mediaUrlLabel: "Paste YouTube or website URL", heroPh: "Tap the button to dictate", tabGeneral: "General", tabAudio: "Audio", tabOutput: "Output", tabLabs: "Models & AI", tabHistory: "History", lotusPure: "Pure Persian", lotusSelf: "Self-Correction", lotusTech: "Tech Terms", lotusNums: "Numbers", lotusZwnj: "Half-Space", navGeneral: "General",
     navOutput: "Output",
     navHistory: "History",
     navTts: "Voice",
-    navMedia: "Media & Subtitles",
+    navMedia: "Media",
     navMeetings: "Meetings",
     navLabs: "Models & Labs",
     searchSettingsPh: "Search settings",
@@ -373,7 +385,7 @@ export const TEXT = {
     gpuEnable: "GPU Acceleration",
     gpuEnableSub: "Speed up Whisper inference on compatible graphics cards",
     gpuDevice: "GPU Adapter",
-    gpuSub: "Graphics adapter used for local inference",
+    gpuAutoStrongest: "Auto · Strongest GPU", gpuSub: "Graphics adapter used for local inference",
     autoUpdate: "Check for updates automatically",
     autoUpdateSub: "Check GitHub Releases for newer versions on startup",
     checkUpdateBtn: "Check now",
@@ -431,7 +443,7 @@ export const TEXT = {
     dictHead: "Personal Dictionary",
     dictSideHint: "Custom replacements",
     addRule: "+ Add Rule",
-    sandboxHead: "Live Persian NLP Sandbox",
+    ppEditorHead: "Interactive Pure Persian Editor", ppEditorHint: "Click underlined words for equivalents", ppModeEdit: "Edit Text", ppModeReview: "Interactive Review", ppReplaceAll: "Replace All", ppKeepOrig: "Keep original", ppCountWords: "suggestions", ppSendEditor: "Pure Persian Editor", sandboxHead: "Live Persian NLP Sandbox",
     sandboxSideHint: "Live preview",
     tryLabel: "Try",
     searchHistory: "Search history",

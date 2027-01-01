@@ -1647,7 +1647,7 @@ dependencies = [
 
 [[package]]
 name = "goftar-core"
-version = "0.5.0"
+version = "0.6.1"
 dependencies = [
  "cpal",
  "ort",
@@ -1660,7 +1660,7 @@ dependencies = [
 
 [[package]]
 name = "goftar-desktop"
-version = "0.5.0"
+version = "0.6.1"
 dependencies = [
  "arboard",
  "ash",

@@ -19,11 +19,14 @@ const FFMPEG_LGPL_URL: &str =
     "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-lgpl.zip";
 const YTDLP_WIN_URL: &str =
     "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe";
+const DENO_WIN_URL: &str =
+    "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip";
 
 #[derive(Clone, Serialize)]
 pub struct MediaToolsStatus {
     pub ffmpeg_ready: bool,
     pub ytdlp_ready: bool,
+    pub deno_ready: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -80,10 +83,20 @@ fn resolve_ytdlp(app: &tauri::AppHandle) -> Option<PathBuf> {
     }
 }
 
+fn resolve_deno(app: &tauri::AppHandle) -> Option<PathBuf> {
+    let local = media_tools_dir(app).join("deno.exe");
+    if local.exists() {
+        Some(local)
+    } else {
+        find_in_path("deno.exe")
+    }
+}
+
 pub fn get_tools_status(app: &tauri::AppHandle) -> MediaToolsStatus {
     MediaToolsStatus {
         ffmpeg_ready: resolve_ffmpeg(app).is_some(),
         ytdlp_ready: resolve_ytdlp(app).is_some(),
+        deno_ready: resolve_deno(app).is_some(),
     }
 }
 
@@ -175,6 +188,27 @@ pub fn install_media_tools(app: &tauri::AppHandle) -> Result<(), String> {
     if resolve_ytdlp(app).is_none() {
         let ytdlp_path = dir.join("yt-dlp.exe");
         download_tool(app, &client, YTDLP_WIN_URL, &ytdlp_path, "yt-dlp")?;
+    }
+
+    if resolve_deno(app).is_none() {
+        let zip_path = dir.join("deno.zip");
+        download_tool(app, &client, DENO_WIN_URL, &zip_path, "Deno Runtime")?;
+        let zfile = File::open(&zip_path).map_err(|e| e.to_string())?;
+        let mut archive = zip::ZipArchive::new(zfile).map_err(|e| e.to_string())?;
+        for i in 0..archive.len() {
+            let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
+            if entry.is_file() {
+                if let Some(fname) = entry.enclosed_name().and_then(|p| p.file_name().map(|s| s.to_os_string())) {
+                    if fname.to_string_lossy().eq_ignore_ascii_case("deno.exe") {
+                        let out_path = dir.join("deno.exe");
+                        let mut out_file = File::create(&out_path).map_err(|e| e.to_string())?;
+                        std::io::copy(&mut entry, &mut out_file).map_err(|e| e.to_string())?;
+                        break;
+                    }
+                }
+            }
+        }
+        let _ = fs::remove_file(&zip_path);
     }
 
     let _ = app.emit(
@@ -324,27 +358,73 @@ pub fn transcribe_media_source(
         temp_download_dir = Some(tmp_dir.clone());
 
         let out_tmpl = tmp_dir.join("audio.%(ext)s");
-        let mut cmd = Command::new(&ytdlp);
-        cmd.arg("--no-playlist")
-            .arg("-f")
-            .arg("bestaudio/best")
-            .arg("-o")
-            .arg(&out_tmpl)
-            .arg(trimmed)
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped());
+        let cookie_file = media_tools_dir(app).join("yt_cookies.txt");
 
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x08000000);
+        let run_ytdlp = |use_cookie_file: bool, use_firefox: bool, use_vr: bool| -> Result<std::process::Output, String> {
+            let mut cmd = Command::new(&ytdlp);
+            cmd.arg("--no-playlist")
+                .arg("--remote-components")
+                .arg("ejs:github")
+                .arg("-f")
+                .arg("bestaudio/best")
+                .arg("-o")
+                .arg(&out_tmpl);
+            if use_vr {
+                cmd.arg("--extractor-args")
+                    .arg("youtube:player_client=android_vr,web");
+            }
+            if use_cookie_file && cookie_file.exists() {
+                cmd.arg("--cookies").arg(&cookie_file);
+            } else if use_firefox {
+                cmd.arg("--cookies-from-browser").arg("firefox");
+            }
+            if let Some(deno_path) = resolve_deno(app) {
+                cmd.arg("--js-runtimes")
+                    .arg(format!("deno:{}", deno_path.display()));
+            }
+            if let Some(ff_dir) = ffmpeg.parent() {
+                cmd.arg("--ffmpeg-location").arg(ff_dir);
+            }
+            cmd.arg(trimmed)
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped());
+
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x08000000);
+            }
+            cmd.output().map_err(|e| format!("خطا در اجرای yt-dlp: {e}"))
+        };
+
+        let mut res = if cookie_file.exists() {
+            run_ytdlp(true, false, false)?
+        } else {
+            run_ytdlp(false, false, true)?
+        };
+
+        if !res.status.success() {
+            let err_check = String::from_utf8_lossy(&res.stderr);
+            if err_check.contains("not a bot") || err_check.contains("Sign in") {
+                if cookie_file.exists() {
+                    if let Ok(r2) = run_ytdlp(true, false, true) {
+                        res = r2;
+                    }
+                } else if let Ok(r_ff) = run_ytdlp(false, true, false) {
+                    if r_ff.status.success() {
+                        res = r_ff;
+                    }
+                }
+            }
         }
 
-        let res = cmd.output().map_err(|e| format!("خطا در اجرای yt-dlp: {e}"))?;
         if !res.status.success() {
             let err = String::from_utf8_lossy(&res.stderr);
             let _ = fs::remove_dir_all(&tmp_dir);
-            return Err(format!("خطا در دریافت ویدیو با yt-dlp: {}", err.chars().take(220).collect::<String>()));
+            if err.contains("not a bot") || err.contains("Sign in") {
+                return Err("یوتیوب روی این IP درخواست تایید هویت داد. لطفاً اکستنشن کروم گفتار را رفرش کنید و دکمه «گفتار · متن و SRT» را مستقیم از داخل صفحه یوتیوب در کروم بزنید تا با نشست مرورگر خودتان دریافت شود.".to_string());
+            }
+            return Err(format!("خطا در دریافت ویدیو با yt-dlp: {}", err.chars().take(240).collect::<String>()));
         }
 
         let downloaded = fs::read_dir(&tmp_dir)

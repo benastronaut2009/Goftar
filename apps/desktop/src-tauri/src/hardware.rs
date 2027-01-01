@@ -1,4 +1,5 @@
 use serde::Serialize;
+use std::sync::OnceLock;
 
 #[derive(Clone, Serialize)]
 pub struct GpuInfo {
@@ -100,7 +101,33 @@ fn query_dxgi_gpus() -> Vec<GpuInfo> {
 }
 
 #[cfg(windows)]
+pub fn isolate_amd_vulkan_if_nvidia_present() {
+    let dxgi = query_dxgi_gpus();
+    let has_nvidia_discrete = dxgi
+        .iter()
+        .any(|g| g.is_discrete && g.name.to_lowercase().contains("nvidia"));
+    let has_amd = dxgi.iter().any(|g| g.name.to_lowercase().contains("amd"));
+
+    if has_nvidia_discrete && has_amd {
+        unsafe {
+            std::env::set_var("DISABLE_LAYER_AMD_SWITCHABLE_GRAPHICS_1", "1");
+            std::env::set_var("VK_LOADER_DRIVERS_DISABLE", "*amd*,*ati*");
+        }
+        eprintln!("Hybrid AMD+NVIDIA detected: disabled amdvlk64 ICD via VK_LOADER_DRIVERS_DISABLE.");
+    }
+}
+
+#[cfg(not(windows))]
+pub fn isolate_amd_vulkan_if_nvidia_present() {}
+
+static HW_CACHE: OnceLock<SystemHardware> = OnceLock::new();
+
 pub fn detect_hardware() -> SystemHardware {
+    HW_CACHE.get_or_init(detect_hardware_uncached).clone()
+}
+
+#[cfg(windows)]
+fn detect_hardware_uncached() -> SystemHardware {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 
     let mut mem = MEMORYSTATUSEX {
@@ -144,12 +171,12 @@ pub fn detect_hardware() -> SystemHardware {
 }
 
 #[cfg(not(windows))]
-pub fn detect_hardware() -> SystemHardware {
+fn detect_hardware_uncached() -> SystemHardware {
     SystemHardware {
         total_ram_gb: 8.0,
         gpus: vec![],
         recommended_model: "ggml-taraneh-wbase-q8_0.bin".to_string(),
         recommended_gpu_index: 0,
-        recommendation_reason: "پیشنهاد پیش‌فرض: Taraneh-WBase".to_string(),
+        recommendation_reason: "light".to_string(),
     }
 }

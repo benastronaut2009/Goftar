@@ -20,7 +20,7 @@
       width: 46px;
       height: 46px;
       border-radius: 50%;
-      background: #1b1c1f;
+      background: #12161a;
       border: 1px solid rgba(255, 255, 255, 0.14);
       box-sizing: border-box;
       display: flex;
@@ -145,14 +145,14 @@
             const ringHit = Math.max(0, 1 - Math.abs(normDist - ringR) * 3.0);
             alpha = 0.08 + ringHit * 0.42;
             radius = 1.3 + ringHit * 0.45;
-            r = 45; g = 212; b = 191;
+            r = 78; g = 154; b = 158;
           } else if (mode === "closing") {
             const t = Math.min(1, elapsed / 0.20);
             const shrinkR = 1.0 - t;
             const hit = Math.max(0, 1 - Math.abs(normDist - shrinkR) * 2.6);
             alpha = 0.10 + hit * 0.72;
             radius = 1.3 + hit * 0.55;
-            r = 45; g = 212; b = 191;
+            r = 78; g = 154; b = 158;
           } else if (mode === "cancelled") {
             const t = Math.min(1, elapsed / 0.26);
             const burst = Math.max(0, 1 - Math.abs(normDist - t) * 2.6);
@@ -172,6 +172,7 @@
     }
 
     requestAnimationFrame(render);
+  window.addEventListener("contextmenu", (e) => e.preventDefault());
   </script>
 </body>
 </html>

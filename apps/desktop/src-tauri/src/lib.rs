@@ -1,4 +1,5 @@
 mod audio_fx;
+mod bridge;
 mod downloader;
 mod hardware;
 mod hotkey_hook;
@@ -15,7 +16,7 @@ use arboard::Clipboard;
 use downloader::{catalog, download_model_sync, ModelCatalogItem};
 use goftar_core::{
     audio::list_input_devices,
-    persian::{auto_punct::strip_pause_markers, process_persian_with_options},
+    persian::{auto_punct::strip_pause_markers, process_persian_with_options, pure_persian::{analyze_pure_persian, EquivalenceSpan}},
     streaming::StreamingSession,
     onnx_stt::OnnxFastConformerTranscriber, stt::{Transcriber, WhisperTranscriber},
     DictationState, GoftarConfig, HotkeyMode,
@@ -166,12 +167,16 @@ fn load_config_from_disk(app: &tauri::AppHandle) -> GoftarConfig {
         if let Ok(raw) = std::fs::read_to_string(path) {
             if let Ok(mut cfg) = serde_json::from_str::<GoftarConfig>(&raw) {
                 // اصلاح خودکار اگر config قبلی روی گرافیک مجتمع 0 مانده باشد ولی کارت مجزا در اندیس دیگری باشد
-                if cfg.gpu_device == 0
-                    && hw.recommended_gpu_index != 0
-                    && hw.gpus.first().is_some_and(|g| !g.is_discrete)
-                {
-                    cfg.gpu_device = hw.recommended_gpu_index;
-                    let _ = save_config_to_disk(app, &cfg);
+                if !hw.gpus.is_empty() {
+                    let invalid_idx = (cfg.gpu_device as usize) >= hw.gpus.len();
+                    if !cfg.gpu_user_override || invalid_idx {
+                        let changed = !cfg.use_gpu || cfg.gpu_device != hw.recommended_gpu_index;
+                        cfg.use_gpu = true;
+                        cfg.gpu_device = hw.recommended_gpu_index;
+                        if changed {
+                            let _ = save_config_to_disk(app, &cfg);
+                        }
+                    }
                 }
                 return cfg;
             }
@@ -260,7 +265,7 @@ fn append_history_item(app: &tauri::AppHandle, item: HistoryItem) {
 }
 
 #[cfg(windows)]
-fn style_main_window_titlebar(theme: &str) {
+fn style_main_window_titlebar(_theme: &str) {
     use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
     use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW;
 
@@ -268,13 +273,9 @@ fn style_main_window_titlebar(theme: &str) {
     unsafe {
         let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
         if !hwnd.is_null() {
-            let is_light = theme == "light";
-            let dark: u32 = if is_light { 0 } else { 1 };
-            let caption_color: u32 = if is_light { 0x00FFFFFF } else { 0x00000000 };
-            let text_color: u32 = if is_light { 0x00181411 } else { 0x00F5F3F1 };
-            let _ = DwmSetWindowAttribute(hwnd, 20, &dark as *const u32 as *const _, 4);
-            let _ = DwmSetWindowAttribute(hwnd, 35, &caption_color as *const u32 as *const _, 4);
-            let _ = DwmSetWindowAttribute(hwnd, 36, &text_color as *const u32 as *const _, 4);
+            // گوشه گرد ویندوز ۱۱ (DWMWCP_ROUND = 2) برای پنجره بدون نوار عنوان
+            let round: u32 = 2;
+            let _ = DwmSetWindowAttribute(hwnd, 33, &round as *const u32 as *const _, 4);
         }
     }
 }
@@ -714,7 +715,7 @@ async fn speak_text(
         .map_err(|_| "خطا در قفل تنظیمات".to_string())?
         .clone();
     let tts_st = Arc::clone(&state.tts_state);
-    tauri::async_runtime::spawn_blocking(move || tts::synthesize_and_play(&app, &tts_st, &cfg, &text))
+    tauri::async_runtime::spawn_blocking(move || run_with_large_stack(move || tts::synthesize_and_play(&app, &tts_st, &cfg, &text)))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -781,7 +782,9 @@ async fn transcribe_media_source(
 
     let app_clone = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        media::transcribe_media_source(&app_clone, engine, &cfg, &source, cancel_flag)
+        run_with_large_stack(move || {
+            media::transcribe_media_source(&app_clone, engine, &cfg, &source, cancel_flag)
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -917,6 +920,29 @@ async fn stop_meeting(
     let _ = meetings::save_meetings(&app, &updated);
     let _ = app.emit("meetings-updated", updated);
     Ok(finished)
+}
+
+#[tauri::command]
+fn rename_meeting(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    id: u64,
+    new_title: String,
+) -> Result<Vec<meetings::MeetingRecord>, String> {
+    let trimmed = new_title.trim();
+    if trimmed.is_empty() {
+        return Err("عنوان جلسه نمی‌تواند خالی باشد".to_string());
+    }
+    let updated = {
+        let mut list = state.meetings.list.lock().map_err(|_| "قفل لیست جلسات".to_string())?;
+        if let Some(m) = list.iter_mut().find(|m| m.id == id) {
+            m.title = trimmed.to_string();
+        }
+        list.clone()
+    };
+    meetings::save_meetings(&app, &updated)?;
+    let _ = app.emit("meetings-updated", updated.clone());
+    Ok(updated)
 }
 
 #[tauri::command]
@@ -1330,6 +1356,32 @@ fn restart_app(app: tauri::AppHandle) {
 }
 
 #[tauri::command]
+fn win_minimize(app: tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.minimize();
+    }
+}
+
+#[tauri::command]
+fn win_toggle_maximize(app: tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        if w.is_maximized().unwrap_or(false) {
+            let _ = w.unmaximize();
+        } else {
+            let _ = w.maximize();
+        }
+    }
+}
+
+#[tauri::command]
+fn win_hide(app: tauri::AppHandle) {
+    persist_window_state_now(&app);
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.hide();
+    }
+}
+
+#[tauri::command]
 fn quit_app(app: tauri::AppHandle) {
     app.state::<AppState>().llama.stop();
     persist_window_state_now(&app);
@@ -1370,6 +1422,11 @@ fn check_model_ready(app: tauri::AppHandle, state: State<'_, AppState>) -> Resul
         Some(p) => Ok(p.to_string_lossy().to_string()),
         None => Err(format!("فایل مدل {model_name} در پوشه models پیدا نشد")),
     }
+}
+
+#[tauri::command]
+fn analyze_pure_persian_text(text: String) -> Vec<EquivalenceSpan> {
+    analyze_pure_persian(&text)
 }
 
 #[tauri::command]
@@ -1476,7 +1533,7 @@ async fn stop_and_transcribe(app: tauri::AppHandle) -> Result<TranscriptionResul
     run_stop_and_transcribe(&app, false).await
 }
 
-fn show_main_window(app: &tauri::AppHandle) {
+pub(crate) fn show_main_window(app: &tauri::AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.show();
         let _ = win.unminimize();
@@ -1486,6 +1543,20 @@ fn show_main_window(app: &tauri::AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    hardware::isolate_amd_vulkan_if_nvidia_present();
+    std::panic::set_hook(Box::new(|info| {
+        let msg = format!("PANIC: {info}\n");
+        eprintln!("{msg}");
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            let log_dir = std::path::PathBuf::from(local).join("org.goftar.app");
+            let _ = std::fs::create_dir_all(&log_dir);
+            let _ = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(log_dir.join("crash.log"))
+                .and_then(|mut f| std::io::Write::write_all(&mut f, msg.as_bytes()));
+        }
+    }));
     let mut builder = tauri::Builder::default();
     #[cfg(desktop)]
     {
@@ -1581,6 +1652,7 @@ pub fn run() {
             }
             tray_builder.build(app)?;
 
+            bridge::start_local_bridge(app.handle().clone());
             let hook_app = app.handle().clone();
             if let Err(e) = hotkey_hook::init_hook(
                 &loaded_cfg.hotkey,
@@ -1690,6 +1762,13 @@ pub fn run() {
                             }
                         }
                     }
+                    WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
+                        if let Some(first) = paths.first() {
+                            let _ = window
+                                .app_handle()
+                                .emit("native-file-drop", first.to_string_lossy().to_string());
+                        }
+                    }
                     WindowEvent::Focused(true) => {
                         #[cfg(windows)]
                         {
@@ -1732,6 +1811,7 @@ pub fn run() {
             get_meetings,
             start_meeting,
             stop_meeting,
+            rename_meeting,
             delete_meeting,
             summarize_meeting,
             export_meeting_md,
@@ -1754,11 +1834,15 @@ pub fn run() {
             open_models_folder,
             open_external_url,
             restart_app,
+            win_minimize,
+            win_toggle_maximize,
+            win_hide,
             quit_app,
             check_for_updates,
             download_and_install_update,
             check_model_ready,
             preview_persian_processing,
+            analyze_pure_persian_text,
             preview_layer4,
             detect_ollama_models,
             test_layer4_connection,

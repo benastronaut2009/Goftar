@@ -71,59 +71,69 @@ fn send_media_play_pause() {
 
 #[cfg(windows)]
 pub fn begin_dictation_audio_action(action: &str) -> AudioRestoreState {
-    use windows::Win32::Media::Audio::Endpoints::{IAudioEndpointVolume, IAudioMeterInformation};
-    use windows::Win32::Media::Audio::{eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator};
-    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
-
     if action == "none" {
         return AudioRestoreState::default();
     }
+    let act = action.to_string();
+    thread::spawn(move || begin_dictation_audio_action_inner(&act))
+        .join()
+        .unwrap_or_default()
+}
+
+#[cfg(windows)]
+fn begin_dictation_audio_action_inner(action: &str) -> AudioRestoreState {
+    use windows::Win32::Media::Audio::Endpoints::{IAudioEndpointVolume, IAudioMeterInformation};
+    use windows::Win32::Media::Audio::{eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator};
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
+    };
 
     let mut state = AudioRestoreState::default();
     unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        let Ok(enumerator): Result<IMMDeviceEnumerator, _> =
-            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
-        else {
-            return state;
-        };
-        let Ok(device) = enumerator.GetDefaultAudioEndpoint(eRender, eConsole) else {
-            return state;
-        };
+        let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let need_uninit = hr.is_ok();
 
-        match action {
-            "mute" => {
-                if let Ok(vol) = device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) {
-                    if let Ok(muted) = vol.GetMute() {
-                        let was_muted = muted.as_bool();
-                        state.was_muted = Some(was_muted);
-                        if !was_muted {
-                            let _ = vol.SetMute(true, std::ptr::null());
+        if let Ok(enumerator) = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL) {
+            if let Ok(device) = enumerator.GetDefaultAudioEndpoint(eRender, eConsole) {
+                match action {
+                    "mute" => {
+                        if let Ok(vol) = device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) {
+                            if let Ok(muted) = vol.GetMute() {
+                                let was_muted = muted.as_bool();
+                                state.was_muted = Some(was_muted);
+                                if !was_muted {
+                                    let _ = vol.SetMute(true, std::ptr::null());
+                                }
+                            }
                         }
                     }
-                }
-            }
-            "duck" => {
-                if let Ok(vol) = device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) {
-                    if let Ok(cur) = vol.GetMasterVolumeLevelScalar() {
-                        if cur > 0.22 {
-                            state.prev_volume = Some(cur);
-                            let _ = vol.SetMasterVolumeLevelScalar(0.20, std::ptr::null());
+                    "duck" => {
+                        if let Ok(vol) = device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) {
+                            if let Ok(cur) = vol.GetMasterVolumeLevelScalar() {
+                                if cur > 0.22 {
+                                    state.prev_volume = Some(cur);
+                                    let _ = vol.SetMasterVolumeLevelScalar(0.20, std::ptr::null());
+                                }
+                            }
                         }
                     }
-                }
-            }
-            "pause" => {
-                if let Ok(meter) = device.Activate::<IAudioMeterInformation>(CLSCTX_ALL, None) {
-                    if let Ok(peak) = meter.GetPeakValue() {
-                        if peak > 0.001 {
-                            send_media_play_pause();
-                            state.did_pause_media = true;
+                    "pause" => {
+                        if let Ok(meter) = device.Activate::<IAudioMeterInformation>(CLSCTX_ALL, None) {
+                            if let Ok(peak) = meter.GetPeakValue() {
+                                if peak > 0.001 {
+                                    send_media_play_pause();
+                                    state.did_pause_media = true;
+                                }
+                            }
                         }
                     }
+                    _ => {}
                 }
             }
-            _ => {}
+        }
+
+        if need_uninit {
+            CoUninitialize();
         }
     }
     state
@@ -133,14 +143,18 @@ pub fn begin_dictation_audio_action(action: &str) -> AudioRestoreState {
 pub fn restore_dictation_audio_action(state: AudioRestoreState) {
     use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
     use windows::Win32::Media::Audio::{eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator};
-    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
+    };
 
     if state.was_muted.is_none() && state.prev_volume.is_none() && !state.did_pause_media {
         return;
     }
 
     unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let need_uninit = hr.is_ok();
+
         if let Ok(enumerator) = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL) {
             if let Ok(device) = enumerator.GetDefaultAudioEndpoint(eRender, eConsole) {
                 if let Some(was_muted) = state.was_muted {
@@ -156,6 +170,10 @@ pub fn restore_dictation_audio_action(state: AudioRestoreState) {
                     }
                 }
             }
+        }
+
+        if need_uninit {
+            CoUninitialize();
         }
     }
     if state.did_pause_media {
@@ -181,7 +199,7 @@ fn synthesize_cue(preset: &str, is_start: bool, sample_rate: u32, volume_pct: u8
         "click" => 24,
         "crystal" => 120,
         "warm_synth" => 115,
-        _ => 75, // soft_pop
+        _ => 75,
     };
     let n = ((sample_rate as usize) * dur_ms) / 1000;
     let mut samples = Vec::with_capacity(n);
@@ -208,7 +226,6 @@ fn synthesize_cue(preset: &str, is_start: bool, sample_rate: u32, volume_pct: u8
                 (s1 + s2) * 0.5
             }
             _ => {
-                // soft_pop
                 let (f_start, f_end) = if is_start { (480.0, 720.0) } else { (640.0, 420.0) };
                 let freq = f_start + (f_end - f_start) * prog;
                 (2.0 * PI * freq * t).sin()
@@ -225,68 +242,75 @@ pub fn play_cue(is_start: bool, preset: String, volume_pct: u8) {
     if volume_pct == 0 {
         return;
     }
-    thread::spawn(move || {
-        let host = cpal::default_host();
-        let Some(device) = host.default_output_device() else { return };
-        let Ok(supported) = device.default_output_config() else { return };
-        let sr = supported.sample_rate();
-        let channels = supported.channels() as usize;
-        let fmt = supported.sample_format();
-        let config: cpal::StreamConfig = supported.into();
+    let _ = thread::Builder::new()
+        .name("goftar-cue".into())
+        .stack_size(2 * 1024 * 1024)
+        .spawn(move || {
+            let host = cpal::default_host();
+            let Some(device) = host.default_output_device() else { return };
+            let Ok(supported) = device.default_output_config() else { return };
+            let sr = supported.sample_rate();
+            let channels = supported.channels() as usize;
+            let fmt = supported.sample_format();
+            let config: cpal::StreamConfig = supported.into();
 
-        let tone = Arc::new(synthesize_cue(&preset, is_start, sr, volume_pct));
-        if tone.is_empty() {
-            return;
-        }
-        let cursor = Arc::new(AtomicUsize::new(0));
-        let len = tone.len();
-
-        let t1 = Arc::clone(&tone);
-        let c1 = Arc::clone(&cursor);
-        let err_fn = |_| {};
-
-        let stream_res = match fmt {
-            cpal::SampleFormat::F32 => device.build_output_stream(
-                &config,
-                move |out: &mut [f32], _| {
-                    let mut pos = c1.load(Ordering::Relaxed);
-                    for frame in out.chunks_mut(channels) {
-                        let s = if pos < t1.len() { t1[pos] } else { 0.0 };
-                        pos += 1;
-                        for ch in frame.iter_mut() {
-                            *ch = s;
-                        }
-                    }
-                    c1.store(pos, Ordering::Relaxed);
-                },
-                err_fn,
-                None,
-            ),
-            cpal::SampleFormat::I16 => device.build_output_stream(
-                &config,
-                move |out: &mut [i16], _| {
-                    let mut pos = c1.load(Ordering::Relaxed);
-                    for frame in out.chunks_mut(channels) {
-                        let s = if pos < t1.len() { (t1[pos] * 32767.0) as i16 } else { 0 };
-                        pos += 1;
-                        for ch in frame.iter_mut() {
-                            *ch = s;
-                        }
-                    }
-                    c1.store(pos, Ordering::Relaxed);
-                },
-                err_fn,
-                None,
-            ),
-            _ => return,
-        };
-
-        if let Ok(stream) = stream_res {
-            if stream.play().is_ok() {
-                let wait_ms = ((len as f32 / sr as f32) * 1000.0) as u64 + 60;
-                thread::sleep(Duration::from_millis(wait_ms));
+            let tone = Arc::new(synthesize_cue(&preset, is_start, sr, volume_pct));
+            if tone.is_empty() {
+                return;
             }
-            drop(stream);
-        }
-    });
+            let cursor = Arc::new(AtomicUsize::new(0));
+            let len = tone.len();
+
+            let t1 = Arc::clone(&tone);
+            let c1 = Arc::clone(&cursor);
+            let err_fn = |_| {};
+
+            let stream_res = match fmt {
+                cpal::SampleFormat::F32 => device.build_output_stream(
+                    &config,
+                    move |out: &mut [f32], _| {
+                        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            let mut pos = c1.load(Ordering::Relaxed);
+                            for frame in out.chunks_mut(channels) {
+                                let s = if pos < t1.len() { t1[pos] } else { 0.0 };
+                                pos += 1;
+                                for ch in frame.iter_mut() {
+                                    *ch = s;
+                                }
+                            }
+                            c1.store(pos, Ordering::Relaxed);
+                        }));
+                    },
+                    err_fn,
+                    None,
+                ),
+                cpal::SampleFormat::I16 => device.build_output_stream(
+                    &config,
+                    move |out: &mut [i16], _| {
+                        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            let mut pos = c1.load(Ordering::Relaxed);
+                            for frame in out.chunks_mut(channels) {
+                                let s = if pos < t1.len() { (t1[pos] * 32767.0) as i16 } else { 0 };
+                                pos += 1;
+                                for ch in frame.iter_mut() {
+                                    *ch = s;
+                                }
+                            }
+                            c1.store(pos, Ordering::Relaxed);
+                        }));
+                    },
+                    err_fn,
+                    None,
+                ),
+                _ => return,
+            };
+
+            if let Ok(stream) = stream_res {
+                if stream.play().is_ok() {
+                    let wait_ms = ((len as f32 / sr as f32) * 1000.0) as u64 + 60;
+                    thread::sleep(Duration::from_millis(wait_ms));
+                }
+                drop(stream);
+            }
+        });
 }

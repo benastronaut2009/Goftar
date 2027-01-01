@@ -1,5 +1,6 @@
 use crate::persian::auto_punct::{LONG_PAUSE_MARK, SHORT_PAUSE_MARK};
 use std::path::Path;
+use std::sync::Mutex;
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
 pub trait Transcriber: Send + Sync {
@@ -9,6 +10,7 @@ pub trait Transcriber: Send + Sync {
 
 pub struct WhisperTranscriber {
     ctx: WhisperContext,
+    infer_lock: Mutex<()>,
 }
 
 impl WhisperTranscriber {
@@ -34,7 +36,7 @@ impl WhisperTranscriber {
 
         let ctx = WhisperContext::new_with_params(path_str, ctx_params)
             .map_err(|e| format!("خطا در لود مدل Whisper: {e}"))?;
-        Ok(Self { ctx })
+        Ok(Self { ctx, infer_lock: Mutex::new(()) })
     }
 
     fn run_single_whisper(
@@ -66,6 +68,7 @@ impl WhisperTranscriber {
             }
         }
 
+        let _guard = self.infer_lock.lock().map_err(|_| "قفل استنتاج خراب شد".to_string())?;
         let mut state = self
             .ctx
             .create_state()
@@ -193,37 +196,20 @@ impl Transcriber for WhisperTranscriber {
         chunk: &[f32],
         prompt_hint: Option<&str>,
     ) -> Result<String, String> {
-        let sub_chunks = split_pcm_by_real_pauses(chunk);
-        let mut out = String::new();
-        let mut pending_sep = ' ';
-
-        for (sub, sep_after) in sub_chunks {
-            let text = self.run_single_whisper(sub, prompt_hint)?;
-            if !text.is_empty() {
-                if !out.is_empty() {
-                    out.push(pending_sep);
-                }
-                out.push_str(&text);
-                pending_sep = sep_after;
-            }
-        }
-        Ok(out)
+        self.run_single_whisper(chunk, prompt_hint)
     }
 
     fn transcribe(&self, audio_pcm_16khz: &[f32], prompt_hint: Option<&str>) -> Result<String, String> {
         let chunks = split_on_pauses(audio_pcm_16khz);
-        let mut out = String::new();
+        let mut parts = Vec::with_capacity(chunks.len());
 
         for chunk in chunks {
             let text = self.transcribe_chunk(chunk, prompt_hint)?;
             if !text.is_empty() {
-                if !out.is_empty() {
-                    out.push(SHORT_PAUSE_MARK);
-                }
-                out.push_str(&text);
+                parts.push(text);
             }
         }
 
-        Ok(out)
+        Ok(parts.join(" "))
     }
 }

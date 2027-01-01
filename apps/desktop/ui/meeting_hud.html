@@ -70,6 +70,7 @@
     document.getElementById("btn-no").onclick = () => {
       invoke("dismiss_meeting_prompt", { appName: currentApp });
     };
+  window.addEventListener("contextmenu", (e) => e.preventDefault());
   </script>
 </body>
 </html>

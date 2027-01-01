@@ -8,58 +8,60 @@
 }
 
 :root {
-  --bg-frame: #000000;
-  --bg-obsidian: #141517;
-  --bg-sidebar: #000000;
-  --bg-surface: #18191c;
-  --bg-panel-grad: linear-gradient(180deg, rgba(30, 32, 38, 0.78) 0%, rgba(21, 22, 26, 0.92) 100%);
-  --panel-rim: linear-gradient(135deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.08) 32%, rgba(255, 255, 255, 0.015) 58%, transparent 74%);
-  --bg-surface-hover: rgba(255, 255, 255, 0.05);
-  --bg-btn: #222429;
-  --bg-glass: rgba(28, 30, 35, 0.74);
-  --bg-keycap-dock: rgba(0, 0, 0, 0.42);
-  --bg-keycap: linear-gradient(180deg, rgba(255, 255, 255, 0.10) 0%, rgba(255, 255, 255, 0.03) 100%);
-  --border-hairline: rgba(255, 255, 255, 0.075);
-  --border-glass: rgba(255, 255, 255, 0.13);
-  --text-main: #f1f3f6;
-  --text-title: #d4d7dd;
-  --text-muted: #8a94a6;
-  --text-dim: #737b8c;
-  --turquoise: #2dd4bf;
-  --turquoise-soft: rgba(45, 212, 191, 0.14);
-  --ice: #7dd3fc;
-  --danger: #f43f5e;
-  --amber: #ea580c;
-  --frieze-stroke: #ffffff;
-  --radius-card: 13px;
-  --radius-control: 9px;
-  --radius-modal: 20px;
+  --bg-frame: #12161a;
+  --bg-sidebar: #12161a;
+  --bg-obsidian: #1b2228;
+  --bg-surface: rgba(18, 22, 26, 0.72);
+  --bg-panel-grad: linear-gradient(180deg, rgba(24, 30, 36, 0.85) 0%, rgba(18, 22, 26, 0.92) 100%);
+  --panel-rim: linear-gradient(135deg, rgba(209, 217, 224, 0.22) 0%, rgba(209, 217, 224, 0.06) 36%, transparent 72%);
+  --bg-surface-hover: rgba(209, 217, 224, 0.065);
+  --bg-btn: rgba(209, 217, 224, 0.07);
+  --bg-glass: rgba(22, 28, 34, 0.72);
+  --bg-hero-glass: rgba(20, 26, 31, 0.56);
+  --bg-keycap-dock: rgba(10, 13, 16, 0.45);
+  --bg-keycap: linear-gradient(180deg, rgba(209, 217, 224, 0.12) 0%, rgba(209, 217, 224, 0.03) 100%);
+  --border-hairline: rgba(209, 217, 224, 0.08);
+  --border-glass: rgba(209, 217, 224, 0.15);
+  --text-main: #d1d9e0;
+  --text-title: #d1d9e0;
+  --text-muted: rgba(209, 217, 224, 0.68);
+  --text-dim: rgba(209, 217, 224, 0.46);
+  --turquoise: #4e9a9e;
+  --turquoise-deep: #3d7a80;
+  --turquoise-soft: rgba(78, 154, 158, 0.15);
+  --ice: #6bb5b9;
+  --danger: #e15b6d;
+  --amber: #d97706;
+  --radius-card: 16px;
+  --radius-control: 10px;
+  --radius-modal: 22px;
   --font-ui: "Vazirmatn", "Segoe UI", Tahoma, sans-serif;
 }
 
 :root[data-theme="light"] {
-  --bg-frame: #ffffff;
-  --bg-obsidian: #f3f4f7;
-  --bg-sidebar: #ffffff;
-  --bg-surface: #ffffff;
-  --bg-panel-grad: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(249, 250, 252, 0.92) 100%);
-  --panel-rim: linear-gradient(135deg, rgba(255, 255, 255, 0.95) 0%, rgba(15, 23, 42, 0.08) 40%, rgba(15, 23, 42, 0.03) 70%, transparent 88%);
-  --bg-surface-hover: rgba(15, 23, 42, 0.05);
-  --bg-btn: #eaedf2;
-  --bg-glass: rgba(255, 255, 255, 0.78);
-  --bg-keycap-dock: rgba(15, 23, 42, 0.06);
-  --bg-keycap: linear-gradient(180deg, #ffffff 0%, #eef1f5 100%);
-  --border-hairline: rgba(15, 23, 42, 0.085);
-  --border-glass: rgba(15, 23, 42, 0.12);
-  --text-main: #111827;
-  --text-title: #1f2937;
-  --text-muted: #4b5563;
-  --text-dim: #6b7280;
-  --turquoise: #0d9488;
-  --turquoise-soft: rgba(13, 148, 136, 0.12);
-  --ice: #0284c7;
-  --danger: #e11d48;
-  --frieze-stroke: #0f172a;
+  --bg-frame: #d1d9e0;
+  --bg-sidebar: #d1d9e0;
+  --bg-obsidian: #e4eaf0;
+  --bg-surface: rgba(255, 255, 255, 0.68);
+  --bg-panel-grad: linear-gradient(180deg, rgba(255, 255, 255, 0.88) 0%, rgba(235, 241, 246, 0.92) 100%);
+  --panel-rim: linear-gradient(135deg, rgba(255, 255, 255, 0.96) 0%, rgba(18, 22, 26, 0.08) 45%, transparent 80%);
+  --bg-surface-hover: rgba(18, 22, 26, 0.06);
+  --bg-btn: rgba(18, 22, 26, 0.07);
+  --bg-glass: rgba(240, 245, 249, 0.78);
+  --bg-hero-glass: rgba(255, 255, 255, 0.56);
+  --bg-keycap-dock: rgba(18, 22, 26, 0.08);
+  --bg-keycap: linear-gradient(180deg, #ffffff 0%, #dde4eb 100%);
+  --border-hairline: rgba(18, 22, 26, 0.09);
+  --border-glass: rgba(18, 22, 26, 0.14);
+  --text-main: #12161a;
+  --text-title: #1b2228;
+  --text-muted: rgba(27, 34, 40, 0.72);
+  --text-dim: rgba(27, 34, 40, 0.52);
+  --turquoise: #3d7a80;
+  --turquoise-deep: #2e5f64;
+  --turquoise-soft: rgba(61, 122, 128, 0.14);
+  --ice: #3d7a80;
+  --danger: #be123c;
 }
 
 *, *::before, *::after {

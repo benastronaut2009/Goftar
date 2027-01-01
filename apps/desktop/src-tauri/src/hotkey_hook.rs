@@ -327,7 +327,10 @@ unsafe extern "system" fn ll_keyboard_proc(
         CallNextHookEx, KBDLLHOOKSTRUCT, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
     };
 
-    if code >= 0 {
+    let suppress_res = std::panic::catch_unwind(|| -> bool {
+        if code < 0 {
+            return false;
+        }
         let kb = unsafe { &*(lparam as *const KBDLLHOOKSTRUCT) };
         let injected = (kb.flags & 0x10) != 0;
         if !injected {
@@ -428,10 +431,13 @@ unsafe extern "system" fn ll_keyboard_proc(
                 }
             }
 
-            if suppress_key {
-                return 1;
-            }
+            return suppress_key;
         }
+        false
+    });
+
+    if matches!(suppress_res, Ok(true)) {
+        return 1;
     }
 
     unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) }

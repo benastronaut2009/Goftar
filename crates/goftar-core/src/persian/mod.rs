@@ -1,12 +1,13 @@
 pub mod auto_punct;
 pub mod numbers;
 pub mod orthography;
+pub mod pure_persian;
 pub mod self_correct;
 pub mod spellcheck;
 pub mod punctuation;
 pub mod tech_terms;
 
-use auto_punct::{apply_auto_punctuation, strip_pause_markers};
+use auto_punct::strip_pause_markers;
 use numbers::convert_spoken_numbers;
 use orthography::apply_persian_orthography;
 use self_correct::apply_self_correction;
@@ -27,7 +28,6 @@ pub struct PersianOptions {
     pub convert_numbers: bool,
     pub normalize_half_space: bool,
     pub spoken_punctuation: bool,
-    pub auto_punctuate: bool,
     pub spell_check: bool,
     pub self_correction: bool,
     pub custom_terms: Vec<CustomTerm>,
@@ -40,7 +40,6 @@ impl Default for PersianOptions {
             convert_numbers: true,
             normalize_half_space: true,
             spoken_punctuation: true,
-            auto_punctuate: true,
             spell_check: true,
             self_correction: true,
             custom_terms: Vec::new(),
@@ -337,12 +336,7 @@ pub fn process_persian_with_options(input: &str, opts: &PersianOptions) -> Strin
         tokens = apply_half_spaces(&tokens);
     }
 
-    let joined = join_tokens(&tokens);
-    if opts.auto_punctuate {
-        apply_auto_punctuation(&joined)
-    } else {
-        strip_pause_markers(&joined)
-    }
+    strip_pause_markers(&join_tokens(&tokens))
 }
 
 pub fn process_persian_text(input: &str, english_tech_terms: bool) -> String {
@@ -350,7 +344,6 @@ pub fn process_persian_text(input: &str, english_tech_terms: bool) -> String {
         input,
         &PersianOptions {
             english_tech_terms,
-            auto_punctuate: false,
             ..Default::default()
         },
     )
@@ -359,6 +352,17 @@ pub fn process_persian_text(input: &str, english_tech_terms: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_pure_persian_equivalents() {
+        let spans = pure_persian::analyze_pure_persian("سلام، وقت سوال مهمش چیست؟");
+        let words: Vec<_> = spans.into_iter().filter(|s| !s.suggestions.is_empty()).collect();
+        assert_eq!(words[0].suggestions[0], "درود");
+        assert_eq!(words[1].suggestions[0], "زمان");
+        assert_eq!(words[2].suggestions[0], "پرسش");
+        assert_eq!(words[3].text, "مهمش");
+        assert!(words[3].suggestions[0].starts_with("کلیدی"));
+    }
 
     #[test]
     fn test_self_correction_phrase() {
@@ -421,27 +425,4 @@ mod tests {
         assert_eq!(out, "سلام، خوبی؟ نقطه ضعف نداریم.");
     }
 
-    #[test]
-    fn test_auto_punctuation_pauses_questions_ellipsis() {
-        let opts = PersianOptions {
-            auto_punctuate: true,
-            ..Default::default()
-        };
-        assert_eq!(
-            process_persian_with_options("سلام\u{E001} امروز هوا خوبه\u{E002} چرا نیومدی", &opts),
-            "سلام، امروز هوا خوبه. چرا نیومدی؟"
-        );
-        assert_eq!(
-            process_persian_with_options("نمی دونم چرا اینجوری شد", &opts),
-            "نمی‌دونم چرا اینجوری شد."
-        );
-        assert_eq!(
-            process_persian_with_options("میشه فردا بریم", &opts),
-            "می‌شه فردا بریم؟"
-        );
-        assert_eq!(
-            process_persian_with_options("من می‌خواستم برم ولی", &opts),
-            "من می‌خواستم برم ولی..."
-        );
-    }
 }

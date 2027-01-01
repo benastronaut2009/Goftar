@@ -80,25 +80,33 @@ pub fn piper_voices_dir(app: &tauri::AppHandle) -> PathBuf {
 
 pub fn voice_catalog(app: &tauri::AppHandle) -> Vec<PiperVoiceItem> {
     let vdir = piper_voices_dir(app);
-    let specs = [
-        ("fa_IR-amir-medium", "امیر — فارسی (Amir Medium)", "amir"),
-        ("fa_IR-ganji-medium", "گنجی — فارسی (Ganji Medium)", "ganji"),
-        ("fa_IR-gyro-medium", "ژیرو — فارسی (Gyro Medium)", "gyro"),
+    let mut items = vec![
+        PiperVoiceItem {
+            id: "fa_IR-mana-medium".to_string(),
+            label: "مانا — صدای زن فارسی".to_string(),
+            onnx_url: "https://huggingface.co/MahtaFetrat/Mana-Persian-Piper/resolve/main/fa_IR-mana-medium.onnx?download=true".to_string(),
+            json_url: "https://huggingface.co/MahtaFetrat/Mana-Persian-Piper/resolve/main/fa_IR-mana-medium.onnx.json?download=true".to_string(),
+            installed: vdir.join("fa_IR-mana-medium.onnx").exists()
+                && vdir.join("fa_IR-mana-medium.onnx.json").exists(),
+        },
     ];
-    specs
-        .into_iter()
-        .map(|(id, label, folder)| {
-            let onnx_exists = vdir.join(format!("{id}.onnx")).exists();
-            let json_exists = vdir.join(format!("{id}.onnx.json")).exists();
-            PiperVoiceItem {
-                id: id.to_string(),
-                label: label.to_string(),
-                onnx_url: format!("https://huggingface.co/rhasspy/piper-voices/resolve/main/fa/fa_IR/{folder}/medium/{id}.onnx?download=true"),
-                json_url: format!("https://huggingface.co/rhasspy/piper-voices/resolve/main/fa/fa_IR/{folder}/medium/{id}.onnx.json?download=true"),
-                installed: onnx_exists && json_exists,
-            }
-        })
-        .collect()
+    let specs = [
+        ("fa_IR-amir-medium", "امیر — صدای مرد فارسی", "amir"),
+        ("fa_IR-ganji-medium", "گنجی — صدای مرد فارسی", "ganji"),
+        ("fa_IR-gyro-medium", "ژیرو — صدای مرد فارسی", "gyro"),
+    ];
+    for (id, label, folder) in specs {
+        let onnx_exists = vdir.join(format!("{id}.onnx")).exists();
+        let json_exists = vdir.join(format!("{id}.onnx.json")).exists();
+        items.push(PiperVoiceItem {
+            id: id.to_string(),
+            label: label.to_string(),
+            onnx_url: format!("https://huggingface.co/rhasspy/piper-voices/resolve/main/fa/fa_IR/{folder}/medium/{id}.onnx?download=true"),
+            json_url: format!("https://huggingface.co/rhasspy/piper-voices/resolve/main/fa/fa_IR/{folder}/medium/{id}.onnx.json?download=true"),
+            installed: onnx_exists && json_exists,
+        });
+    }
+    items
 }
 
 pub fn get_tts_status(app: &tauri::AppHandle) -> TtsStatus {
@@ -272,7 +280,7 @@ fn parse_wav_i16(wav: &[u8]) -> Result<(Vec<f32>, u32), String> {
                 .collect();
             return Ok((samples, sample_rate));
         }
-        pos += sz;
+        pos = pos.saturating_add(sz);
     }
     Err("بخش صوتی در WAV پیدا نشد".to_string())
 }
@@ -433,7 +441,7 @@ pub fn synthesize_and_play(
     }
 
     let app_clone = app.clone();
-    thread::spawn(move || {
+    let _ = thread::Builder::new().name("goftar-tts-play".into()).stack_size(4 * 1024 * 1024).spawn(move || {
         let _ = app_clone.emit("tts-state", "playing");
 
         let host = cpal::default_host();

@@ -1,5 +1,4 @@
 use crate::audio::{build_mono_stream_with_meter, open_input_device, prepare_for_whisper};
-use crate::persian::auto_punct::{LONG_PAUSE_MARK, SHORT_PAUSE_MARK};
 use crate::stt::Transcriber;
 use cpal::traits::StreamTrait;
 use std::sync::{
@@ -141,9 +140,9 @@ impl StreamingSession {
                             if lowest_rms < 0.016 || avail >= max_chunk {
                                 let silence_ms = measure_silence_ms_around(&buf, best_pos, sample_rate);
                                 let sep = if silence_ms >= 750 {
-                                    LONG_PAUSE_MARK
+                                    ' '
                                 } else if silence_ms >= 420 {
-                                    SHORT_PAUSE_MARK
+                                    ' '
                                 } else {
                                     ' '
                                 };

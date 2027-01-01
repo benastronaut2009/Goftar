@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <style>
+    body {
+      width: 340px; margin: 0; padding: 14px;
+      background: #141517; color: #f1f3f6;
+      font-family: "Segoe UI", Tahoma, sans-serif; font-size: 12px;
+    }
+    .head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+    .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 13.5px; }
+    .pill { font-size: 10.5px; padding: 2px 8px; border-radius: 999px; background: rgba(45, 212, 191, 0.14); color: #2dd4bf; }
+    .pill.off { background: rgba(244, 63, 94, 0.15); color: #fda4af; }
+    .card {
+      background: #1b1c20; border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 12px; padding: 10px; margin-bottom: 10px;
+    }
+    textarea {
+      width: 100%; box-sizing: border-box; border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.09); background: #111215;
+      color: #fff; padding: 8px; font-family: inherit; font-size: 12px; resize: vertical;
+    }
+    .row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+    button {
+      border: 1px solid rgba(255, 255, 255, 0.1); background: #23252b;
+      color: #f1f3f6; border-radius: 8px; padding: 6px 10px;
+      font-family: inherit; font-size: 11px; cursor: pointer;
+    }
+    button.primary { background: rgba(45, 212, 191, 0.18); border-color: rgba(45, 212, 191, 0.45); color: #2dd4bf; font-weight: 600; }
+    .review-box {
+      margin-top: 8px; padding: 8px; border-radius: 8px; background: #111215;
+      line-height: 1.9; font-size: 12px; white-space: pre-wrap; display: none;
+    }
+    .ew { border-bottom: 1.5px dotted #2dd4bf; cursor: pointer; padding: 0 2px; }
+  </style>
+</head>
+<body>
+  <div class="head">
+    <div class="brand">
+      <img src="icons/icon32.png" width="20" height="20" />
+      <span>گفتار</span>
+    </div>
+    <span class="pill off" id="conn-pill">در حال بررسی...</span>
+  </div>
+
+  <div class="card" id="yt-card" style="display:none;">
+    <button class="primary" id="btn-yt" style="width:100%;">تبدیل این ویدیوی یوتیوب به متن و SRT</button>
+  </div>
+
+  <div class="card">
+    <textarea id="txt-in" rows="4" placeholder="متن فارسی را اینجا بنویسید یا پیست کنید..."></textarea>
+    <div class="row">
+      <button class="primary" id="btn-fix">اصلاح نیم‌فاصله و املا</button>
+      <button id="btn-pure">پارسی سره</button>
+      <button id="btn-speak">خوانش صوتی</button>
+      <button id="btn-copy">کپی</button>
+    </div>
+    <div class="review-box" id="review-box"></div>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>
